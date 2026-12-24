@@ -64,3 +64,4 @@ bench/.cache*
 !bench/data/*.json
 !bench/data/commons1_src/*.json
 !bench/results/*.json
+docs/figures/.fonts/
