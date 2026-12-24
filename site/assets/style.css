@@ -76,7 +76,8 @@ footer { max-width: 780px; margin: 64px auto 0; padding: 20px 20px 48px; border-
   body, :lang(zh-CN) body { font-size: 17px; }
   header { padding-top: 36px; }
   .scroll img { width: 860px; max-width: none; }
-  .scroll table { min-width: 620px; }
+  .scroll table:has(th:nth-child(6)) { min-width: 620px; }
+  td:first-child { white-space: normal; }
   .example dl { display: block; }
   .example dd { margin-bottom: 10px; }
 }
