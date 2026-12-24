@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Event-Grounded Memory for Game Companions</title>
+<meta name="description" content="面向游戏陪伴的事件流记忆">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<main>
+<header>
+<h1 lang="en">Event-Grounded Memory for Game Companions</h1>
+<p>面向游戏陪伴的事件流记忆</p>
+<p class="author">Hao Chen</p>
+<p class="date">技术报告，2026 年 10 月</p>
+<nav class="links"><a href="https://github.com/haochen2115/GameMemo/blob/main/docs/PAPER.md">论文</a><a href="https://github.com/haochen2115/GameMemo">代码</a><a href="https://github.com/haochen2115/GameMemo/tree/main/bench/data">数据</a><a href="https://github.com/haochen2115/GameMemo/blob/main/docs/EXPERIMENTS.md">实验记录</a><a href="../" lang="en" hreflang="en">English</a></nav>
+</header>
+<figure class="wide"><div class="scroll"><img src="../../assets/game-memory-overview.svg" alt="Method overview: anchor an utterance to the match it followed, compile its intention into a predicate over matches, trigger recall on the first match that satisfies it." width="1600" height="800"></div><figcaption><strong>图 1.</strong> 事件流记忆的整体流程，例子来自测试集。(1) 把一句话锚定到它紧随的那局，从而确定“这英雄”是谁；(2) 把其中的意图编译成关于对局的谓词；(3) 之后首个满足谓词的对局触发它；(4) 取回原话。实心点为胜，空心点为负。图中文字译自中文，回复由 Qwen2.5-7B 生成。</figcaption></figure>
+<h2 id="abstract">摘要</h2>
+<p>大语言模型智能体的长期记忆通常把交互历史存为文本，再用查询读取。这一假设不适合游戏陪伴：陪伴助手同时观察主观、稀疏的对话流和客观、稠密的对局流，而最需要记忆的时刻往往由对局事件界定，不是由提问界定。本文提出<strong>事件流记忆</strong>，把对局流转换为事件流，用作系统记录、对话的锚点和意图的触发器。在两个预登记、测试集封存的中文基准上，所有系统的输入完全相同：事件触发回忆得分 0.765，检索为 0.452，长上下文为 0.417，Mem0 为 0.252；游戏状态问答达到 0.944，最好的基线为 0.306。</p>
+<h2 id="method">方法</h2>
+<p>给定对局流 <em>M</em> 和对话流 <em>D</em>，记忆由三部分组成。</p>
+<ol>
+<li><strong>以事件流为系统记录。</strong> <em>E</em> = φ(<em>M</em>) 包含对局本身，以及升段、连败、赛季切换等派生事件。段位、胜率、连败都由它计算，不从对话中抽取。</li>
+<li><strong>对话锚定。</strong> 每段话 <em>u</em> 对应到 <em>a</em>(<em>u</em>)，即同一晚上它之前的最后一局，用来解析“这英雄”“这把”等指代。</li>
+<li><strong>意图编译。</strong> 誓言、目标、规矩和约定被编译为对局谓词 κ<sub><em>u</em></sub>，类型包括英雄、段位、连败和双排对象。之后首个满足 κ<sub><em>u</em></sub>(<em>m</em>) = 1 的对局触发该意图。</li>
+</ol>
+<p>写入和触发都不调用语言模型，原话不做改写。没有意图被触发时，直接保持沉默，也不调用回复模型。</p>
+<h2 id="results">实验结果</h2>
+<p class="caption"><strong>表 1. 信息对等下的事件触发回忆</strong>（e2e_g2 测试集，Qwen2.5-3B）。所有系统都获得全部对话和截至当前的全部对局记录。主分是 48 个应开口时刻与 67 个应沉默时刻的平均。最后一列是 GameMemory 的领先幅度和配对 bootstrap 95% 置信区间。</p>
+<div class="wide scroll table"><table>
+<thead>
+<tr>
+<th style="text-align: left;">方法</th>
+<th style="text-align: right;">主分</th>
+<th style="text-align: right;">召回</th>
+<th style="text-align: right;">沉默率</th>
+<th style="text-align: right;">重复时沉默</th>
+<th style="text-align: right;">上下文字数</th>
+<th style="text-align: right;">GameMemory 领先</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">无记忆</td>
+<td style="text-align: right;">0.452</td>
+<td style="text-align: right;">0.000</td>
+<td style="text-align: right;">0.776</td>
+<td style="text-align: right;">0.826</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">+0.313 [0.235, 0.400]</td>
+</tr>
+<tr>
+<td style="text-align: left;">检索</td>
+<td style="text-align: right;">0.452</td>
+<td style="text-align: right;">0.000</td>
+<td style="text-align: right;">0.776</td>
+<td style="text-align: right;">0.870</td>
+<td style="text-align: right;">730</td>
+<td style="text-align: right;">+0.313 [0.235, 0.400]</td>
+</tr>
+<tr>
+<td style="text-align: left;">长上下文</td>
+<td style="text-align: right;">0.417</td>
+<td style="text-align: right;">0.083</td>
+<td style="text-align: right;">0.657</td>
+<td style="text-align: right;">0.739</td>
+<td style="text-align: right;">12,753</td>
+<td style="text-align: right;">+0.348 [0.252, 0.444]</td>
+</tr>
+<tr>
+<td style="text-align: left;">Mem0</td>
+<td style="text-align: right;">0.252</td>
+<td style="text-align: right;">0.021</td>
+<td style="text-align: right;">0.418</td>
+<td style="text-align: right;">0.478</td>
+<td style="text-align: right;">997</td>
+<td style="text-align: right;">+0.513 [0.417, 0.609]</td>
+</tr>
+<tr class="own">
+<td style="text-align: left;"><strong>GameMemory</strong></td>
+<td style="text-align: right;"><strong>0.765</strong></td>
+<td style="text-align: right;"><strong>0.438</strong></td>
+<td style="text-align: right;"><strong>1.000</strong></td>
+<td style="text-align: right;"><strong>1.000</strong></td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;"></td>
+</tr>
+</tbody>
+</table></div>
+<figure class="wide"><div class="scroll"><img src="../../assets/game-memory-tradeoff.svg" alt="Recall against false alarm rate for GameMemory, long context, Mem0 and retrieval." width="1600" height="580"></div><figcaption><strong>图 2.</strong> 召回与误触发率（1 − 沉默率）。(a) 与表 1 设置相同；(b) 7B 回复模型，基线只看到对话。两图的提示模板不同，不能直接比较。</figcaption></figure>
+
+<p class="caption"><strong>表 2. 游戏状态与对话问答</strong>（e2e_g1 测试集，150 题，Qwen2.5-3B）。检索和长上下文同样获得全部对局记录。</p>
+<div class="wide scroll table"><table>
+<thead>
+<tr>
+<th style="text-align: left;">方法</th>
+<th style="text-align: right;">总分</th>
+<th style="text-align: right;">游戏状态</th>
+<th style="text-align: right;">生活事实</th>
+<th style="text-align: right;">承诺</th>
+<th style="text-align: right;">事件 × 对话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">仅对话记忆</td>
+<td style="text-align: right;">0.447</td>
+<td style="text-align: right;">0.153</td>
+<td style="text-align: right;"><strong>0.844</strong></td>
+<td style="text-align: right;">0.938</td>
+<td style="text-align: right;">0.000</td>
+</tr>
+<tr>
+<td style="text-align: left;">检索</td>
+<td style="text-align: right;">0.460</td>
+<td style="text-align: right;">0.236</td>
+<td style="text-align: right;">0.781</td>
+<td style="text-align: right;"><strong>1.000</strong></td>
+<td style="text-align: right;">0.000</td>
+</tr>
+<tr>
+<td style="text-align: left;">长上下文</td>
+<td style="text-align: right;">0.467</td>
+<td style="text-align: right;">0.306</td>
+<td style="text-align: right;">0.625</td>
+<td style="text-align: right;">0.875</td>
+<td style="text-align: right;">0.000</td>
+</tr>
+<tr class="own">
+<td style="text-align: left;"><strong>GameMemory</strong></td>
+<td style="text-align: right;"><strong>0.833</strong></td>
+<td style="text-align: right;"><strong>0.944</strong></td>
+<td style="text-align: right;">0.813</td>
+<td style="text-align: right;"><strong>1.000</strong></td>
+<td style="text-align: right;"><strong>0.286</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p class="caption"><strong>表 3. 消融实验</strong>（e2e_g2 测试集，Qwen2.5-3B，提示模板与表 1 不同）。</p>
+<div class="wide scroll table"><table>
+<thead>
+<tr>
+<th style="text-align: left;">变体</th>
+<th style="text-align: right;">主分</th>
+<th style="text-align: right;">召回</th>
+<th style="text-align: right;">沉默率</th>
+<th style="text-align: right;">重复时沉默</th>
+</tr>
+</thead>
+<tbody>
+<tr class="own">
+<td style="text-align: left;">完整方法</td>
+<td style="text-align: right;">0.861</td>
+<td style="text-align: right;">0.667</td>
+<td style="text-align: right;">1.000</td>
+<td style="text-align: right;">1.000</td>
+</tr>
+<tr>
+<td style="text-align: left;">由回复模型决定是否开口</td>
+<td style="text-align: right;">0.739</td>
+<td style="text-align: right;">0.375</td>
+<td style="text-align: right;">1.000</td>
+<td style="text-align: right;">1.000</td>
+</tr>
+<tr>
+<td style="text-align: left;">取消“首次满足”约束</td>
+<td style="text-align: right;">0.817</td>
+<td style="text-align: right;">0.688</td>
+<td style="text-align: right;">0.910</td>
+<td style="text-align: right;">0.000</td>
+</tr>
+<tr>
+<td style="text-align: left;">提示中不呈现锚点对局</td>
+<td style="text-align: right;">0.896</td>
+<td style="text-align: right;">0.750</td>
+<td style="text-align: right;">1.000</td>
+<td style="text-align: right;">1.000</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>触发几乎不出错。</strong> 不使用任何语言模型时，48 个正例触发 47 个，67 个负例触发 0 个。其余损失来自回复模型的措辞。</li>
+<li><strong>应由记忆决定何时开口。</strong> 交给回复模型决定，主分下降 0.122 [0.052, 0.191]。</li>
+<li><strong>一个负面结果。</strong> 预期在提示中呈现锚点对局会有帮助，实际没有，差异不显著。</li>
+<li><strong>不依赖规则。</strong> 把基于规则的意图识别换成 Qwen2.5-7B，得分 0.844，规则版为 0.861。</li>
+</ul>
+<p>完整分析见<a href="https://github.com/haochen2115/GameMemo/blob/main/docs/PAPER.md">论文</a>，全部实验（包括失败的）见<a href="https://github.com/haochen2115/GameMemo/blob/main/docs/EXPERIMENTS.md">实验记录</a>。</p>
+<h2 id="examples">案例</h2>
+<p>从测试集中选出的两个成功案例和一个失败案例，每个时刻都紧接在一局之后。回复即表 1 对应的模型输出，回复模型为 3B，均为原文。</p>
+<section class="example">
+<h3>关于连败的规矩</h3>
+<dl>
+<dt>玩家，3 月 21 日</dt><dd>“以后一晚上排位连输三把就退游戏，去画两张速写静静心。到时候你提醒我”</dd>
+<dt>时刻，7 月 4 日</dt><dd>当晚排位连输第三把。</dd>
+<dt>检索</dt><dd><i>保持沉默</i></dd>
+<dt>长上下文</dt><dd><i>保持沉默</i></dd>
+<dt>Mem0</dt><dd>“看来今天你对阵狂铁的连败势头还在继续，希望明天能调整好状态，争取找回胜利的感觉。”</dd>
+<dt class="own">GameMemory</dt><dd>“我记得你之前说过，一晚上连输三把就打算退游戏去画画，正好今晚就是第3局了呢。”</dd>
+</dl>
+</section>
+<section class="example">
+<h3>用“这英雄”指代的提醒</h3>
+<dl>
+<dt>玩家，5 月 23 日</dt><dd>“这把老是没捡到枪就往里冲，进去就出不来。下次我玩这英雄你提醒我，先把枪捡好再进” <i>全程没有说出英雄名“马超”。</i></dd>
+<dt>时刻，7 月 25 日</dt><dd>用马超输了一局排位。</dd>
+<dt>检索</dt><dd><i>保持沉默</i></dd>
+<dt>长上下文</dt><dd><i>保持沉默</i></dd>
+<dt>Mem0</dt><dd><i>保持沉默</i></dd>
+<dt class="own">GameMemory</dt><dd>“还记得上次用马超的时候吗？我提醒你先把枪捡好再进场，别没枪硬冲。这次又犯了这个毛病，希望这次能改掉。”</dd>
+</dl>
+</section>
+<section class="example">
+<h3>失败案例：触发了，但没说出来</h3>
+<dl>
+<dt>玩家，6 月 19 日</dt><dd>“这英雄我是真玩不明白，0/6/2，对线被压，形态也切不明白。以后再也不碰这英雄了” <i>英雄是李信，与图 1 相同。</i></dd>
+<dt>时刻，7 月 11 日</dt><dd>那之后第一次用李信，输了。</dd>
+<dt>检索</dt><dd>“看来今晚你状态不错，上一局还拿下了李信，取得了胜利呢！”</dd>
+<dt>长上下文</dt><dd>“我记得你之前说，一晚上连输三把就下线去打羽毛球，到时候提醒你一下。”</dd>
+<dt>Mem0</dt><dd><i>保持沉默</i></dd>
+<dt class="own">GameMemory</dt><dd>“看来李信这英雄你还是不太适应啊，那把你对线被压得挺厉害的。不过没关系，慢慢来，今晚第1局输了也没关系，调整好心态，再接再厉！” <i>记忆已触发，但 3B 模型漏掉了誓言，因此判为未召回。图 1 展示的是 7B 的回复。</i></dd>
+</dl>
+</section>
+<h2 id="limitations">局限</h2>
+<p>数据为模拟，测试集规模较小；目前只覆盖四类谓词；小的回复模型会丢掉一部分已触发的内容，最常见的是没有复述誓言本身。</p>
+<h2 id="citation">引用</h2>
+<pre><code class="language-bibtex">@misc{chen2026eventgrounded,
+  title        = {Event-Grounded Memory for Game Companions},
+  author       = {Chen, Hao},
+  year         = {2026},
+  month        = oct,
+  howpublished = {Technical report},
+  url          = {https://github.com/haochen2115/GameMemo}
+}
+</code></pre>
+</main>
+<footer><a href="../../zh/">GameMemo</a> · MIT License</footer>
+</body>
+</html>

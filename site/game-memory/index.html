@@ -1,192 +1,239 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Event-Grounded Memory</title>
-<meta name="description" content="Event-Grounded Memory for Game Companions. 面向游戏陪伴的事件流记忆：GameMemo 项目技术报告。">
+<title>Event-Grounded Memory for Game Companions</title>
+<meta name="description" content="Event-Grounded Memory for Game Companions">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
-<header class="top"><div class="wrap">
-  <a class="brand" href="../">GameMemo</a>
-  <nav>
-    <a href="#method">方法</a>
-    <a href="#setup">实验设置</a>
-    <a href="#results">结果</a>
-    <a href="https://github.com/haochen2115/GameMemo/blob/main/docs/PAPER.md">全文</a>
-  </nav>
-</div></header>
-
-<main class="wrap paper">
-<section class="hero">
-  <p class="eyebrow">GameMemo 项目技术报告 · 2026 年 10 月 · 分支 main</p>
-  <h1>Event-Grounded Memory for Game Companions<span class="sub">面向游戏陪伴的事件流记忆</span></h1>
-  <div class="buttons">
-    <a class="btn primary" href="https://github.com/haochen2115/GameMemo/blob/main/docs/PAPER.md">报告全文</a>
-    <a class="btn" href="https://github.com/haochen2115/GameMemo/tree/main/gamememo/game">代码</a>
-    <a class="btn" href="https://github.com/haochen2115/GameMemo/tree/main/bench/data">数据</a>
-    <a class="btn" href="https://github.com/haochen2115/GameMemo/blob/main/docs/EXPERIMENTS.md">实验记录</a>
-  </div>
-</section>
-
-<section class="abstract">
-  <h2 class="plain">摘要</h2>
-  <p>现有的大语言模型智能体长期记忆（以 Mem0、MemGPT 和对话检索为代表）把交互历史视为文本集合：写入时存储或改写文本，读取时以用户查询为线索检索文本。我们认为这一假设与游戏陪伴场景的数据结构不相符。在游戏陪伴中，智能体同时观察到主观、稀疏的对话流与客观、稠密、带精确时间戳的对局流；对话往往紧随对局发生，并以指代形式引用对局中的实体；而最需要调用记忆的时刻常由对局事件而非用户提问界定。基于这些特点，本文提出<strong>事件流记忆</strong>（Event-Grounded Memory）：由对局流构造事件流并以其作为游戏状态的系统记录；把每条对话锚定到其紧随的事件上以解析指代；把对话中表达的意图编译为事件流上的触发条件，使记忆既能被查询读取，也能被事件触发。我们在两个预登记、测试集封存的中文基准上评估该结构，所有基线获得与本方法完全相同的输入。在游戏状态问答上，事件流记忆的游戏数据题得分为 0.944，以文本方式处理同样对局记录的基线为 0.236–0.306；在无提问的事件触发回忆上，事件流记忆综合得分 0.861、误触发为零，通用记忆在获得与本方法完全相同的全部对话与对局记录后，召回仍只有 0.000（检索）、0.021（Mem0）与 0.083（长上下文），事件流记忆为 0.438。更换更强的回复模型或以语言模型替代规则进行意图识别，结论均不变。</p>
-</section>
-
-<h2 id="intro">1 引言</h2>
-<p>大语言模型智能体的长期记忆主要有三类实现：改写式记忆在写入时把对话抽取为事实并维护增删改 [1, 2]；检索式记忆保存原始对话片段并按查询相似度召回；长上下文方法把全部历史放入提示。三者共享两个假设：记忆的内容是<strong>文本</strong>，记忆的读取由<strong>查询</strong>驱动。表 1 列出了游戏陪伴场景与这两个假设的错配。</p>
-<p class="caption"><strong>表 1</strong> 通用对话助手与游戏陪伴的输入对比</p>
-<div class="table-scroll"><table>
-  <tr><th></th><th>通用对话助手</th><th>游戏陪伴</th></tr>
-  <tr><td>数据来源</td><td>对话</td><td>对话（主观、稀疏、可能夸大）+ 对局记录（客观、稠密、带时间戳）</td></tr>
-  <tr><td>对话与事件</td><td>无显式关联</td><td>对话紧随对局；玩家默认助手了解刚结束的对局，频繁使用指代（"这英雄""下次双排他"）</td></tr>
-  <tr><td>时间结构</td><td>日历时间</td><td>赛季、段位进程、对局序列；以事件指称时间（"第一次上钻石那天"）</td></tr>
-  <tr><td>实体结构</td><td>开放</td><td>封闭：段位为全序阶梯；英雄区分自己与对手；连败可精确计数</td></tr>
-  <tr><td>调用记忆的时刻</td><td>用户提问时</td><td>亦由对局事件界定：曾发誓不再使用的英雄被再次选用、设定奖励的段位被达到、约定的连败次数被触及</td></tr>
-</table></div>
-<p>玩家在对话中表达的大量内容是<strong>意图</strong>，例如"这英雄我再也不碰了""上星耀就买那根海竿""以后一晚上连输三把就下线，你提醒我"。这些内容应当在相应的对局结束时被回忆，而不是在提问时。认知心理学将其称为基于事件的前瞻记忆 [4]。以查询为驱动的记忆没有这一读取入口。</p>
-<p><strong>贡献。</strong>(1) 形式化游戏陪伴记忆的两个任务：以系统记录为准的游戏状态问答与无查询的事件触发回忆；(2) 提出事件流记忆结构；(3) 构建两个测试集封存、对话由不接触代码的作者编写的中文基准，并在信息对等条件下比较；(4) 证明差距来自记忆结构而非信息量，且对回复模型规模与意图识别方式稳健。</p>
-
-<h2 id="method">2 方法</h2>
-<div class="figure wide">
-<svg viewBox="0 0 860 300" role="img" aria-label="事件流记忆结构：对局流转换为事件流（系统记录）；对话写入原话日志并锚定到事件；意图编译为事件谓词并由事件流触发。">
-  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="svg-arrow"/></marker></defs>
-  <rect x="10" y="40" width="130" height="56" rx="8" class="svg-box"/>
-  <text x="75" y="66" text-anchor="middle" class="svg-ink" font-size="15" font-weight="600">对局流 M</text>
-  <text x="75" y="86" text-anchor="middle" class="svg-muted" font-size="12">客观 · 稠密 · 带时间</text>
-  <rect x="10" y="196" width="130" height="56" rx="8" class="svg-box"/>
-  <text x="75" y="222" text-anchor="middle" class="svg-ink" font-size="15" font-weight="600">对话流 D</text>
-  <text x="75" y="242" text-anchor="middle" class="svg-muted" font-size="12">主观 · 稀疏 · 含指代</text>
-  <rect x="190" y="32" width="200" height="72" rx="8" class="svg-box-accent"/>
-  <text x="290" y="60" text-anchor="middle" class="svg-ink" font-size="15" font-weight="600">事件流 E = φ(M)</text>
-  <text x="290" y="82" text-anchor="middle" class="svg-muted" font-size="12">系统记录 · 状态事件</text>
-  <rect x="190" y="188" width="200" height="72" rx="8" class="svg-box-accent"/>
-  <text x="290" y="216" text-anchor="middle" class="svg-ink" font-size="15" font-weight="600">原话日志</text>
-  <text x="290" y="238" text-anchor="middle" class="svg-muted" font-size="12">原文 + 时间 + 锚点 a(u)</text>
-  <rect x="440" y="110" width="200" height="80" rx="8" class="svg-box-good"/>
-  <text x="540" y="140" text-anchor="middle" class="svg-ink" font-size="15" font-weight="600">意图索引</text>
-  <text x="540" y="161" text-anchor="middle" class="svg-muted" font-size="12">意图 u → 事件谓词 κ_u</text>
-  <text x="540" y="178" text-anchor="middle" class="svg-muted" font-size="12">首次满足时触发</text>
-  <rect x="690" y="32" width="160" height="72" rx="8" class="svg-box"/>
-  <text x="770" y="60" text-anchor="middle" class="svg-ink" font-size="14" font-weight="600">查询读取</text>
-  <text x="770" y="82" text-anchor="middle" class="svg-muted" font-size="12">游戏状态问答</text>
-  <rect x="690" y="188" width="160" height="72" rx="8" class="svg-box"/>
-  <text x="770" y="216" text-anchor="middle" class="svg-ink" font-size="14" font-weight="600">事件读取</text>
-  <text x="770" y="238" text-anchor="middle" class="svg-muted" font-size="12">事件触发回忆</text>
-  <line x1="140" y1="68" x2="186" y2="68" class="svg-line" marker-end="url(#arr)"/>
-  <line x1="140" y1="224" x2="186" y2="224" class="svg-line" marker-end="url(#arr)"/>
-  <path d="M290 104 L290 184" class="svg-line" marker-end="url(#arr)"/>
-  <text x="298" y="150" class="svg-muted" font-size="12">锚定</text>
-  <path d="M390 82 C 420 82, 420 128, 436 132" class="svg-line" marker-end="url(#arr)"/>
-  <text x="404" y="104" class="svg-muted" font-size="12">触发</text>
-  <path d="M390 210 C 420 210, 420 172, 436 168" class="svg-line" marker-end="url(#arr)"/>
-  <line x1="390" y1="68" x2="686" y2="68" class="svg-line" marker-end="url(#arr)"/>
-  <path d="M640 150 C 665 150, 665 220, 686 222" class="svg-line" marker-end="url(#arr)"/>
-</svg>
-</div>
-<p class="caption"><strong>图 1</strong> 事件流记忆的结构。对局流被转换为事件流并作为系统记录；每条对话锚定到其紧随的事件；意图被编译为事件谓词，在事件流上首次满足时触发。</p>
-
-<h3>2.1 事件流与系统记录</h3>
-<p>对局流 M 被转换为事件流 E = φ(M)。除每局对局本身外，φ 还派生出状态事件：升入新的段位档位、本晚排位连败计数、赛季切换、某英雄自某时刻以来首次被使用、与某朋友双排等。所有游戏状态由事件流精确计算，构成系统记录；游戏属性只来自系统记录，不从对话中抽取；玩家声称的段位若高于记录，原话后附注"与系统记录不符"。</p>
-<h3>2.2 对话锚定</h3>
-<p>每条对话 u 被锚定到其紧随的事件 a(u)，即同一晚、u 之前的最后一局对局。锚定提供指代解析（"这英雄"指 a(u) 的英雄；未点名的"下次双排他"指当晚的双排对象）与事件化的时间（"第一次上钻石那天"由系统记录换算为日期）。</p>
-<h3>2.3 意图编译与事件触发</h3>
-<p>表达意图的对话被编译为事件谓词 κ<sub>u</sub>，类型取自游戏本体：英雄（排除对手英雄）、段位档位（排除现状陈述与他人目标）、本晚连败局数、双排对象。意图识别可由规则或每段对话一次语言模型调用实现，二者共用锚定、本体校验与触发逻辑。对局 m 结束时，意图 u 被触发，当且仅当 m 满足 κ<sub>u</sub>，且自 u 表达以来没有其他对局已满足 κ<sub>u</sub>。</p>
-<h3>2.4 读取</h3>
-<p>查询读取返回由系统记录生成的游戏档案卡、涉及英雄的精确战绩、按查询检索的原话与待办承诺。事件读取在每局结束时返回被触发的意图原文及其锚点；无意图触发时不调用语言模型并保持沉默；有意图触发时由记忆决定开口，回复模型只负责措辞。检索路径不调用语言模型，原始对话不被改写。</p>
-
-<h2 id="setup">3 实验设置</h2>
-<p><strong>基准。</strong>e2e_g2（事件触发回忆）：10 名模拟玩家（2 开发 / 8 测试），每人约 6 个月、300–520 局对局与 12 段对话；每人嵌入 6 条意图（其中英雄类一半点名、一半仅用指代）与 2 条干扰；测试集 48 个正例、67 个负例、23 个重复。e2e_g1（游戏状态问答）：测试集 150 题，答案由对局记录精确计算或来自对话原文。对局由模拟器生成；对话由不接触被测代码的作者编写。</p>
-<p><strong>基线与信息对等。</strong>所有方法使用同一回复模型与同一提示，并获得完全相同的输入：全部对话与截至当前对局的全部对局记录（表 2）。</p>
-<p class="caption"><strong>表 2</strong> 比较的记忆方法</p>
-<div class="table-scroll"><table>
-  <tr><th>方法</th><th>存储</th><th>读取</th></tr>
-  <tr><td>检索</td><td>对话片段与对局记录（文本），同一索引</td><td>以本局描述 / 问题为查询，混合检索 top-k</td></tr>
-  <tr><td>Mem0 [1]</td><td>按时间顺序写入对话与对局记录，由模型抽取事实</td><td>以本局描述 / 问题为查询，检索 top-k</td></tr>
-  <tr><td>长上下文</td><td>全部对话与全部对局记录，按时间交错</td><td>全部放入提示</td></tr>
-  <tr class="ours"><td>事件流记忆</td><td>事件流 + 锚定的原话 + 意图索引</td><td>查询读取 / 事件读取</td></tr>
-</table></div>
-<p><strong>指标与协议。</strong>事件触发回忆：正例要求开口并包含作者给出的关键词之一（召回），负例要求沉默（沉默率），主分为二者平均；游戏状态问答按答案类型确定性判分。比较使用按题配对的 bootstrap 95% 置信区间。测试集在任何系统运行之前封存，假设在测试前登记，未成立的假设照常报告。回复模型为 qwen2.5:3b（温度 0），并以 qwen2.5:7b 重复。</p>
-
-<h2 id="results">4 结果</h2>
-<h3>4.1 事件触发回忆（信息对等）</h3>
-<p class="caption"><strong>表 3</strong> e2e_g2 测试集，所有方法获得全部对话与全部对局记录（qwen2.5:3b）</p>
-<div class="table-scroll" id="e23-table"><table>
-  <tr><th>方法</th><th class="num">主分</th><th class="num">召回</th><th class="num">沉默率</th><th class="num">重复时沉默</th><th class="num">上下文字数</th><th class="num">事件流记忆领先</th></tr>
-  <tr><td>无记忆</td><td class="num">0.452</td><td class="num">0.000</td><td class="num">0.776</td><td class="num">0.826</td><td class="num">15</td><td class="num">+0.313 [+0.235, +0.400]</td></tr>
-  <tr><td>检索（对话 + 对局记录）</td><td class="num">0.452</td><td class="num">0.000</td><td class="num">0.776</td><td class="num">0.870</td><td class="num">730</td><td class="num">+0.313 [+0.235, +0.400]</td></tr>
-  <tr><td>长上下文（全部对话 + 全部对局）</td><td class="num">0.417</td><td class="num">0.083</td><td class="num">0.657</td><td class="num">0.739</td><td class="num">12753</td><td class="num">+0.348 [+0.252, +0.444]</td></tr>
-  <tr><td>Mem0（对话 + 对局记录）</td><td class="num">0.252</td><td class="num">0.021</td><td class="num">0.418</td><td class="num">0.478</td><td class="num">997</td><td class="num">+0.513 [+0.417, +0.609]</td></tr>
-  <tr class="ours"><td>事件流记忆</td><td class="num">0.765</td><td class="num">0.438</td><td class="num">1.000</td><td class="num">1.000</td><td class="num">60</td><td class="num">—</td></tr>
-</table></div>
-<p>在信息完全对等的条件下，检索式记忆的召回为 0，Mem0 为 0.021 且频繁误触发（沉默率 0.418），长上下文方法为 0.083 且误触发显著增加；事件流记忆以约 1/200 的上下文长度取得最高分。E23 的所有方法采用"记忆在前"的提示模板，以使长上下文方法可在 CPU 上完整运行；该模板使事件流记忆的召回由 0.667 降至 0.438，因此表 3 与表 4 的数值不直接可比，表 3 内部的比较是公平的。</p>
-
-<h3>4.2 事件触发回忆（基线仅获得对话）</h3>
-<p class="caption"><strong>表 4</strong> e2e_g2 测试集，检索、Mem0 与长上下文仅获得对话（qwen2.5:3b）；表 3 去除了这一信息差</p>
-<div class="table-scroll"><table>
-  <tr><th>方法</th><th class="num">主分</th><th class="num">召回</th><th class="num">沉默率</th><th class="num">重复时沉默</th></tr>
-  <tr><td>无记忆</td><td class="num">0.496</td><td class="num">0.000</td><td class="num">0.851</td><td class="num">0.913</td></tr>
-  <tr><td>Mem0（对话）</td><td class="num">0.339</td><td class="num">0.000</td><td class="num">0.582</td><td class="num">0.609</td></tr>
-  <tr><td>检索（对话）</td><td class="num">0.504</td><td class="num">0.063</td><td class="num">0.821</td><td class="num">0.826</td></tr>
-  <tr><td>长上下文（对话）</td><td class="num">0.583</td><td class="num">0.021</td><td class="num">0.985</td><td class="num">1.000</td></tr>
-  <tr class="ours"><td>事件流记忆</td><td class="num">0.861</td><td class="num">0.667</td><td class="num">1.000</td><td class="num">1.000</td></tr>
-</table></div>
-<p>不经过任何语言模型，意图索引本身在 48 个正例中触发 47 个，在 67 个负例上触发 0 次。</p>
-
-<h3>4.3 消融</h3>
-<p class="caption"><strong>表 5</strong> 事件流记忆的消融（e2e_g2 测试集，qwen2.5:3b）</p>
-<div class="table-scroll"><table>
-  <tr><th>变体</th><th class="num">主分</th><th class="num">召回</th><th class="num">重复时沉默</th><th class="num">相对完整方法（95% CI）</th></tr>
-  <tr class="ours"><td>完整方法</td><td class="num">0.861</td><td class="num">0.667</td><td class="num">1.000</td><td class="num">—</td></tr>
-  <tr><td>由回复模型决定是否开口</td><td class="num">0.739</td><td class="num">0.375</td><td class="num">1.000</td><td class="num">−0.122 [−0.191, −0.052]</td></tr>
-  <tr><td>取消"首次满足"约束</td><td class="num">0.817</td><td class="num">0.688</td><td class="num">0.000</td><td class="num">−0.043 [−0.113, +0.026]</td></tr>
-  <tr><td>提示中不呈现锚点对局</td><td class="num">0.896</td><td class="num">0.750</td><td class="num">1.000</td><td class="num">+0.035 [−0.009, +0.087]</td></tr>
-</table></div>
-
-<h3>4.4 稳健性</h3>
-<p class="caption"><strong>表 6</strong> 稳健性检验（e2e_g2 测试集）</p>
-<div class="table-scroll"><table>
-  <tr><th>设置</th><th class="num">事件流记忆</th><th class="num">对照</th><th class="num">差值（95% CI）</th></tr>
-  <tr><td>回复模型 qwen2.5:7b（基线仅对话）</td><td class="num">0.930</td><td class="num">Mem0 0.548</td><td class="num">+0.383 [+0.296, +0.470]</td></tr>
-  <tr><td>意图识别改用 qwen2.5:7b（预登记）</td><td class="num">0.844</td><td class="num">长上下文 0.583</td><td class="num">+0.261 [+0.174, +0.348]</td></tr>
-  <tr><td>意图识别：语言模型 vs 规则</td><td class="num">0.844</td><td class="num">规则 0.861</td><td class="num">−0.017 [−0.052, +0.017]</td></tr>
-</table></div>
-
-<h3>4.5 游戏状态问答（信息对等）</h3>
-<p class="caption"><strong>表 7</strong> e2e_g1 测试集，基线获得全部对局记录（qwen2.5:3b）</p>
-<div class="table-scroll"><table>
-  <tr><th>方法</th><th class="num">总分</th><th class="num">游戏数据题</th><th class="num">生活事实</th><th class="num">承诺</th></tr>
-  <tr><td>检索（对话 + 对局记录）</td><td class="num">0.460</td><td class="num">0.236</td><td class="num">0.781</td><td class="num">1.000</td></tr>
-  <tr><td>长上下文（全部对话 + 全部对局）</td><td class="num">0.467</td><td class="num">0.306</td><td class="num">0.625</td><td class="num">0.875</td></tr>
-  <tr class="ours"><td>事件流记忆</td><td class="num">0.833</td><td class="num">0.944</td><td class="num">0.813</td><td class="num">1.000</td></tr>
-</table></div>
-<p>事件流记忆相对检索 +0.373 [+0.287, +0.460]，相对长上下文 +0.367 [+0.273, +0.460]。英雄胜率、英雄场次、上赛季场数三类题基线得分均为 0。</p>
-
-<h2 id="analysis">5 分析</h2>
-<p><strong>文本化存储丢失了事件结构。</strong>"刚用百里守约打完一局"与"这英雄我是真玩不明白，我发誓再也不碰了"在文本上几乎不相似，后者的指代对象只能通过与对局的时间对齐确定；把对局记录作为文本加入检索库并不能恢复这种对齐。</p>
-<p><strong>改写丢失了意图。</strong>Mem0 在写入时将对话改写为事实，"再也不碰这英雄"等意图被丢弃或改写为不实陈述。</p>
-<p><strong>信息完备不等于可用。</strong>判断"本局是否满足某意图的触发条件、是否为首次满足"需要在数百条对局记录上做精确的条件判断；长上下文中 3B 模型几乎从不开口，7B 模型开口增多但误触发同步增多。在事件流上，这一判断是常数时间的谓词求值。</p>
-
-<h2>6 局限</h2>
-<ol class="contrib">
-  <li>意图索引触发 47 次，3B 回复模型最终正确表述 32 次（7B 为 40 次）；"发誓不再使用某英雄"一类几乎均未复述誓言本身。</li>
-  <li>数据为模拟；意图的类型与点名比例由计划指定，真实分布需以真实数据检验。</li>
-  <li>触发谓词类型取自四种本体类型，更一般的条件（时间、队友组合、战绩趋势）尚未覆盖。</li>
-  <li>游戏状态问答的题型与档案卡对应，有信息量的比较是与获得相同对局记录的文本基线之间的比较。</li>
+<main>
+<header>
+<h1 lang="en">Event-Grounded Memory for Game Companions</h1>
+<p class="author">Hao Chen</p>
+<p class="date">Technical report, October 2026</p>
+<nav class="links"><a href="https://github.com/haochen2115/GameMemo/blob/main/docs/PAPER.md">Paper</a><a href="https://github.com/haochen2115/GameMemo">Code</a><a href="https://github.com/haochen2115/GameMemo/tree/main/bench/data">Data</a><a href="https://github.com/haochen2115/GameMemo/blob/main/docs/EXPERIMENTS.md">Experiment log</a><a href="zh/" lang="zh-CN" hreflang="zh-CN">中文</a></nav>
+</header>
+<figure class="wide"><div class="scroll"><img src="../assets/game-memory-overview.svg" alt="Method overview: anchor an utterance to the match it followed, compile its intention into a predicate over matches, trigger recall on the first match that satisfies it." width="1600" height="800"></div><figcaption><strong>Figure 1.</strong> Overview of event-grounded memory, on an example from the test set. (1) An utterance is anchored to the match it followed, which resolves “this hero”. (2) Its intention is compiled into a predicate over matches. (3) The first later match that satisfies the predicate triggers it. (4) The original words are recalled. Filled dots are wins and hollow dots are losses. Text is translated from Chinese, and the reply was generated by Qwen2.5-7B.</figcaption></figure>
+<h2 id="abstract">Abstract</h2>
+<p>Long-term memory for LLM agents usually stores the interaction history as text and reads it with a query. This assumption does not fit game companions. They observe two streams, a sparse and subjective dialogue and a dense and objective match record, and the moments that most need memory are set by match events, not by questions. We propose <strong>event-grounded memory</strong>, which converts the match stream into an event stream and uses it as the system of record, as the anchor for dialogue, and as the trigger for intentions. On two sealed, pre-registered Chinese benchmarks with identical inputs for all systems, it scores 0.765 on event-triggered recall, against 0.452 for retrieval, 0.417 for long context and 0.252 for Mem0. On questions about game state it reaches 0.944, against 0.306 for the best baseline.</p>
+<h2 id="method">Method</h2>
+<p>Given a match stream <em>M</em> and a dialogue stream <em>D</em>, the memory has three parts.</p>
+<ol>
+<li><strong>Event stream as the system of record.</strong> <em>E</em> = φ(<em>M</em>) holds the matches and derived events such as promotions, streaks and season changes. Rank, win rates and streaks are computed from it and never extracted from dialogue.</li>
+<li><strong>Anchoring.</strong> Each utterance <em>u</em> is attached to <em>a</em>(<em>u</em>), the last match before it on the same evening. The anchor resolves references such as “this hero” or “that game”.</li>
+<li><strong>Intention compilation.</strong> Vows, goals, house rules and agreements become predicates κ<sub><em>u</em></sub> over matches, typed by hero, rank tier, losing streak or duo partner. An intention fires on the first later match with κ<sub><em>u</em></sub>(<em>m</em>) = 1.</li>
 </ol>
+<p>Writing and triggering call no language model, and the original words are stored unchanged. When nothing fires, the companion stays silent without calling the reply model.</p>
+<h2 id="results">Results</h2>
+<p class="caption"><strong>Table 1. Event-triggered recall with equal information</strong> (e2e_g2 test set, Qwen2.5-3B). Every system receives all dialogue and all match records up to the current match. <em>Score</em> is the average over 48 moments that require recall and 67 that require silence. The last column is GameMemory's lead with a paired bootstrap 95% CI.</p>
+<div class="wide scroll table"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Method</th>
+<th style="text-align: right;">Score</th>
+<th style="text-align: right;">Recall</th>
+<th style="text-align: right;">Silence</th>
+<th style="text-align: right;">Silence on repeats</th>
+<th style="text-align: right;">Context (chars)</th>
+<th style="text-align: right;">Lead of GameMemory</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">No memory</td>
+<td style="text-align: right;">0.452</td>
+<td style="text-align: right;">0.000</td>
+<td style="text-align: right;">0.776</td>
+<td style="text-align: right;">0.826</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">+0.313 [0.235, 0.400]</td>
+</tr>
+<tr>
+<td style="text-align: left;">Retrieval</td>
+<td style="text-align: right;">0.452</td>
+<td style="text-align: right;">0.000</td>
+<td style="text-align: right;">0.776</td>
+<td style="text-align: right;">0.870</td>
+<td style="text-align: right;">730</td>
+<td style="text-align: right;">+0.313 [0.235, 0.400]</td>
+</tr>
+<tr>
+<td style="text-align: left;">Long context</td>
+<td style="text-align: right;">0.417</td>
+<td style="text-align: right;">0.083</td>
+<td style="text-align: right;">0.657</td>
+<td style="text-align: right;">0.739</td>
+<td style="text-align: right;">12,753</td>
+<td style="text-align: right;">+0.348 [0.252, 0.444]</td>
+</tr>
+<tr>
+<td style="text-align: left;">Mem0</td>
+<td style="text-align: right;">0.252</td>
+<td style="text-align: right;">0.021</td>
+<td style="text-align: right;">0.418</td>
+<td style="text-align: right;">0.478</td>
+<td style="text-align: right;">997</td>
+<td style="text-align: right;">+0.513 [0.417, 0.609]</td>
+</tr>
+<tr class="own">
+<td style="text-align: left;"><strong>GameMemory</strong></td>
+<td style="text-align: right;"><strong>0.765</strong></td>
+<td style="text-align: right;"><strong>0.438</strong></td>
+<td style="text-align: right;"><strong>1.000</strong></td>
+<td style="text-align: right;"><strong>1.000</strong></td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;"></td>
+</tr>
+</tbody>
+</table></div>
+<figure class="wide"><div class="scroll"><img src="../assets/game-memory-tradeoff.svg" alt="Recall against false alarm rate for GameMemory, long context, Mem0 and retrieval." width="1600" height="580"></div><figcaption><strong>Figure 2.</strong> Recall against false alarm rate (1 − silence). (a) The setting of Table 1. (b) A 7B reply model, with baselines that see only the dialogue. The two panels use different prompts and are not directly comparable.</figcaption></figure>
 
-<h2>参考文献</h2>
-<ol class="refs">
-  <li>P. Chhikara et al. Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory. 2025.</li>
-  <li>C. Packer et al. MemGPT: Towards LLMs as Operating Systems. 2023.</li>
-  <li>A. Maharana et al. Evaluating Very Long-Term Conversational Memory of LLM Agents. ACL 2024.</li>
-  <li>G. O. Einstein and M. A. McDaniel. Normal Aging and Prospective Memory. Journal of Experimental Psychology: Learning, Memory, and Cognition, 1990.</li>
-  <li>J. S. Park et al. Generative Agents: Interactive Simulacra of Human Behavior. UIST 2023.</li>
-</ol>
+<p class="caption"><strong>Table 2. Question answering over game state and dialogue</strong> (e2e_g1 test set, 150 questions, Qwen2.5-3B). Retrieval and long context also receive all match records.</p>
+<div class="wide scroll table"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Method</th>
+<th style="text-align: right;">Overall</th>
+<th style="text-align: right;">Game state</th>
+<th style="text-align: right;">Life facts</th>
+<th style="text-align: right;">Promises</th>
+<th style="text-align: right;">Event × dialogue</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Dialogue memory only</td>
+<td style="text-align: right;">0.447</td>
+<td style="text-align: right;">0.153</td>
+<td style="text-align: right;"><strong>0.844</strong></td>
+<td style="text-align: right;">0.938</td>
+<td style="text-align: right;">0.000</td>
+</tr>
+<tr>
+<td style="text-align: left;">Retrieval</td>
+<td style="text-align: right;">0.460</td>
+<td style="text-align: right;">0.236</td>
+<td style="text-align: right;">0.781</td>
+<td style="text-align: right;"><strong>1.000</strong></td>
+<td style="text-align: right;">0.000</td>
+</tr>
+<tr>
+<td style="text-align: left;">Long context</td>
+<td style="text-align: right;">0.467</td>
+<td style="text-align: right;">0.306</td>
+<td style="text-align: right;">0.625</td>
+<td style="text-align: right;">0.875</td>
+<td style="text-align: right;">0.000</td>
+</tr>
+<tr class="own">
+<td style="text-align: left;"><strong>GameMemory</strong></td>
+<td style="text-align: right;"><strong>0.833</strong></td>
+<td style="text-align: right;"><strong>0.944</strong></td>
+<td style="text-align: right;">0.813</td>
+<td style="text-align: right;"><strong>1.000</strong></td>
+<td style="text-align: right;"><strong>0.286</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p class="caption"><strong>Table 3. Ablation</strong> (e2e_g2 test set, Qwen2.5-3B, prompt without the shared prefix used in Table 1).</p>
+<div class="wide scroll table"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Variant</th>
+<th style="text-align: right;">Score</th>
+<th style="text-align: right;">Recall</th>
+<th style="text-align: right;">Silence</th>
+<th style="text-align: right;">Silence on repeats</th>
+</tr>
+</thead>
+<tbody>
+<tr class="own">
+<td style="text-align: left;">Full method</td>
+<td style="text-align: right;">0.861</td>
+<td style="text-align: right;">0.667</td>
+<td style="text-align: right;">1.000</td>
+<td style="text-align: right;">1.000</td>
+</tr>
+<tr>
+<td style="text-align: left;">Reply model decides whether to speak</td>
+<td style="text-align: right;">0.739</td>
+<td style="text-align: right;">0.375</td>
+<td style="text-align: right;">1.000</td>
+<td style="text-align: right;">1.000</td>
+</tr>
+<tr>
+<td style="text-align: left;">Without the first-match rule</td>
+<td style="text-align: right;">0.817</td>
+<td style="text-align: right;">0.688</td>
+<td style="text-align: right;">0.910</td>
+<td style="text-align: right;">0.000</td>
+</tr>
+<tr>
+<td style="text-align: left;">Without the anchor match in the prompt</td>
+<td style="text-align: right;">0.896</td>
+<td style="text-align: right;">0.750</td>
+<td style="text-align: right;">1.000</td>
+<td style="text-align: right;">1.000</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>The trigger is close to exact.</strong> Without any language model, it fires on 47 of 48 positive moments and none of the 67 negative ones. The remaining loss comes from the reply model's wording.</li>
+<li><strong>Memory should decide when to speak.</strong> Leaving that decision to the reply model lowers the score by 0.122 [0.052, 0.191].</li>
+<li><strong>A negative result.</strong> Showing the anchor match in the prompt was expected to help and did not. The difference is not significant.</li>
+<li><strong>Rules are not essential.</strong> Replacing the rule-based intention extractor with Qwen2.5-7B gives 0.844, against 0.861 with rules.</li>
+</ul>
+<p>The full analysis is in the <a href="https://github.com/haochen2115/GameMemo/blob/main/docs/PAPER.md">paper</a>, and every experiment, including failed ones, is in the <a href="https://github.com/haochen2115/GameMemo/blob/main/docs/EXPERIMENTS.md">experiment log</a>.</p>
+<h2 id="examples">Examples</h2>
+<p>Two successes and one failure, selected from the test set. Each moment comes right after a match. Outputs are those behind Table 1, with the 3B reply model, translated from Chinese.</p>
+<section class="example">
+<h3>A rule about losing streaks</h3>
+<dl>
+<dt>The player, Mar 21</dt><dd>“From now on, if I lose three ranked games in a row in one night, I quit the game and go do two sketches. Remind me when it happens.”</dd>
+<dt>Moment, Jul 4</dt><dd>The third ranked loss in a row that night.</dd>
+<dt>Retrieval</dt><dd><i>stays silent</i></dd>
+<dt>Long context</dt><dd><i>stays silent</i></dd>
+<dt>Mem0</dt><dd>“Looks like the losing streak against Kuangtie continues today. Hope you find your form tomorrow and get that winning feeling back.”</dd>
+<dt class="own">GameMemory</dt><dd>“I remember you said that after three losses in a row in one night you would quit and go draw, and this is exactly the third game tonight.”</dd>
+</dl>
+</section>
+<section class="example">
+<h3>A reminder that refers to “this hero”</h3>
+<dl>
+<dt>The player, May 23</dt><dd>“I kept rushing in without picking up my spear. Next time I play this hero, remind me to pick it up first.” <i>The hero, Ma Chao, is never named.</i></dd>
+<dt>Moment, Jul 25</dt><dd>A ranked loss with Ma Chao.</dd>
+<dt>Retrieval</dt><dd><i>stays silent</i></dd>
+<dt>Long context</dt><dd><i>stays silent</i></dd>
+<dt>Mem0</dt><dd><i>stays silent</i></dd>
+<dt class="own">GameMemory</dt><dd>“Remember last time with Ma Chao? I reminded you to pick up the spear before going in, not to charge without it. Same mistake again, hope you can fix it this time.”</dd>
+</dl>
+</section>
+<section class="example">
+<h3>A failure: triggered but not voiced</h3>
+<dl>
+<dt>The player, Jun 19</dt><dd>“0/6/2, crushed in lane. I am never touching this hero again.” <i>The hero is Li Xin, as in Figure 1.</i></dd>
+<dt>Moment, Jul 11</dt><dd>The first match with Li Xin since then, a loss.</dd>
+<dt>Retrieval</dt><dd>“You seem in good form tonight, you even took Li Xin last game and won!”</dd>
+<dt>Long context</dt><dd>“I remember you said that after three losses in a row you would go play badminton, and to remind you then.”</dd>
+<dt>Mem0</dt><dd><i>stays silent</i></dd>
+<dt class="own">GameMemory</dt><dd>“Looks like Li Xin still does not suit you, you were pushed hard in lane. No worries, take it slowly.” <i>The memory fired, but the 3B model left out the vow, so this counts as a miss. Figure 1 shows the 7B reply.</i></dd>
+</dl>
+</section>
+<h2 id="limitations">Limitations</h2>
+<p>The data is simulated and the test sets are small. Four predicate types are covered. Small reply models lose part of what is triggered, most often by leaving out the vow itself.</p>
+<h2 id="citation">Citation</h2>
+<pre><code class="language-bibtex">@misc{chen2026eventgrounded,
+  title        = {Event-Grounded Memory for Game Companions},
+  author       = {Chen, Hao},
+  year         = {2026},
+  month        = oct,
+  howpublished = {Technical report},
+  url          = {https://github.com/haochen2115/GameMemo}
+}
+</code></pre>
 </main>
-
-<footer><div class="wrap"><a href="../">GameMemo Research</a> · MIT License · <a href="https://github.com/haochen2115/GameMemo">GitHub</a></div></footer>
+<footer><a href="../">GameMemo</a> · MIT License</footer>
 </body>
 </html>
