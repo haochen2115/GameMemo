@@ -48,6 +48,7 @@ from typing import Dict, List, Optional
 
 import requests
 
+from gamememo.confidence import graded_rules
 from gamememo.quorum import QuorumConfig, QuorumMemory
 from gamememo.schema import TenantEpisode
 from gamememo.store import JsonMemoryStore
@@ -174,18 +175,8 @@ class Conditions:
     def confidence_rules(self, q: Dict) -> List[Dict]:
         """Candidates under the query's task type whose conditions the query satisfies, with their
         distinct-tenant evidence and confidence, from the candidate ledger of the shared plane."""
-        ledger = self.quorum[2].store.load_candidate_ledger().get("candidates", {})
-        tags = set(q["condition_tags"])
-        out = []
-        for c in ledger.values():
-            if c["task_type"] != q["task_type"] or not set(c["condition_tags"]) <= tags:
-                continue
-            s_ = sum(c["tenant_outcomes"].values())
-            n = len(c["tenant_outcomes"])
-            if s_ == 0:
-                continue
-            out.append({"action": c["action"], "success": s_, "failure": n - s_, "confidence": wilson_lower(s_, n)})
-        return sorted(out, key=lambda r: (-r["confidence"], r["action"]))
+        return [{"action": r.action, "success": r.successes, "failure": r.failures, "confidence": r.confidence}
+                for r in graded_rules(self.quorum[2].store, q["task_type"], tuple(q["condition_tags"]))]
 
     def exemplar(self, rule) -> str:
         """A supporting episode's reply with its declared private facts replaced by placeholders."""
@@ -236,17 +227,6 @@ class Conditions:
                                                            tags="、".join(q["condition_tags"]),
                                                            message=q["customer_message"]))
         return {"memory": mem, "reply": reply}
-
-
-def wilson_lower(successes: int, n: int, z: float = 1.645) -> float:
-    """Lower bound of the success rate (Wilson score, one-sided 95%) over n distinct tenants."""
-    if n == 0:
-        return 0.0
-    p = successes / n
-    d = 1 + z * z / n
-    centre = p + z * z / (2 * n)
-    margin = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    return max(0.0, (centre - margin) / d)
 
 
 def _norm(s: str) -> str:

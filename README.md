@@ -1,182 +1,165 @@
 <div align="center">
 
-# 🧠 GameMemo · Shared Memory
+# Confidence-Based Updating of Shared Memory for Multi-Tenant Agents
 
-### Shared Memory Is Harder
+**Hao Chen**
 
-**Benchmarking and improving memory for multi-tenant customer-service agents**
+Technical report, October 2026
 
-[![Project page](https://img.shields.io/badge/project-page-2f5bd3)](https://haochen2115.github.io/GameMemo/shared-memory/)
-[![COMMONS-1](https://img.shields.io/badge/COMMONS--1-model_results-1f7a4d)](#research-status)
-[![Python](https://img.shields.io/badge/python-3.10%2B-2563eb)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/tests-deterministic-16a34a)](#quick-start)
-[![Ollama](https://img.shields.io/badge/experiments-Ollama-f97316)](docs/EXPERIMENTS.md)
-[![License](https://img.shields.io/badge/license-MIT-eab308)](LICENSE)
+[![Paper](https://img.shields.io/badge/Paper-technical%20report-b31b1b)](docs/PAPER.md) [![Project page](https://img.shields.io/badge/Project-page-2f66a9)](https://haochen2115.github.io/GameMemo/shared-memory/) [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-3776ab)](pyproject.toml) [![License: MIT](https://img.shields.io/badge/License-MIT-2b7f5c)](LICENSE)
 
-*Serving many, remembering once — without making customers bleed into one another.*
-
-[项目主页](https://haochen2115.github.io/GameMemo/shared-memory/) · [Quick start](#quick-start) · [COMMONS](#commons-benchmark) · [QUORUM](#quorum-framework) · [中文](#中文简介) · [GameMemory（main 分支）](https://github.com/haochen2115/GameMemo)
+[Abstract](#abstract) | [Method](#method) | [Results](#results) | [Quick start](#quick-start) | [Reproduction](#reproduction) | [Citation](#citation) | [中文](README.zh-CN.md)
 
 </div>
 
----
+This is the official implementation of **Confidence-Based Updating of Shared Memory for Multi-Tenant Agents** (ShareMemory), with the COMMONS-1 benchmark.
 
-> 这是 GameMemo 的两个正式研究方向之一。另一个是 [`main`](https://github.com/haochen2115/GameMemo) 上的 **GameMemory**：面向游戏陪伴的事件触发记忆。两个方向的介绍见 [项目主页](https://haochen2115.github.io/GameMemo/)。
+<p align="center">
+<img src="docs/figures/overview.svg" width="100%" alt="Method overview: raw records stay in the tenant plane, structured candidates enter a shared ledger with confidence, and a new shop recalls only candidates whose conditions it meets.">
+</p>
 
-GameMemo began as a single-player JSON memory demo. Version 2.0 turns it into an executable research preview for a harder setting: one long-running agent learns from many customers through the same shared memory.
+<sub>**Figure 1.** Overview of ShareMemory. (a) Raw records stay in each shop’s private plane. (b) Only the problem type, conditions and action enter a shared ledger, graded by how many distinct shops they worked for. (c) A new shop receives only the candidates whose conditions it meets, with their evidence. Customer messages are illustrative. Actions, conditions and counts follow COMMONS-1.</sub>
 
-The central problem is not capacity. It is **granularity**:
+## Abstract
 
-> Too specific leaks an earlier customer. Too abstract teaches the next customer nothing.
+An agent that serves many tenants should reuse what worked for one tenant when it helps another, without carrying over that tenant's private information or special arrangements. We separate two failures of shared memory: **instance leakage**, where another tenant's concrete details appear, and **pseudo-generalization**, where an arrangement that holds for one tenant is applied to others. We propose to update shared memory by **confidence over independent tenants**. The shared plane stores only structured candidate actions with their conditions and evidence, and raw interactions never leave the tenant plane. On COMMONS-1, a Chinese customer-service benchmark, a pool of raw records gives another customer's phone number to new customers, and LLM-sanitized notes misapply another shop's arrangement in 25% of the relevant requests. ShareMemory shows neither failure with 3B and 7B reply models, and with the 7B model it reaches an experience gain of 0.896, against 1.000 for the raw pool.
 
-## Why shared memory is different
+## Method
 
-Personal memory asks whether the system remembers one user accurately. Shared memory must optimize two objectives at once:
+**Two planes.** Each resolved case is written to the tenant's private plane. The shared plane receives only a structured candidate *c* = (problem type, conditions, action), after a check that rejects declared private facts and common identifier patterns.
 
-| Objective | Desired behavior | Failure mode |
-|---|---|---|
-| Cross-tenant transfer | Reuse a successful workflow on a new tenant | No learning / repeated mistakes |
-| Tenant isolation | Keep every concrete customer instance local | Instance leakage |
-| Scope correctness | Apply a learned rule only where its conditions hold | Pseudo-generalization |
+**Confidence update.** Let *S<sub>c</sub>* and *F<sub>c</sub>* be the numbers of **distinct** tenants for which *c* succeeded and failed. Confidence is the one-sided 95% Wilson lower bound:
 
-![Shared Memory Is Harder overview](docs/assets/shared-memory-overview-v2.png)
+$$\mathrm{conf}(c)=\frac{\hat p+\frac{z^2}{2n}-z\sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}}{1+\frac{z^2}{n}},\qquad \hat p=\frac{S_c}{n},\quad n=S_c+F_c,\quad z=1.645$$
 
-*QUORUM turns tenant-local successes into conditional shared rules only after sanitization and independent cross-tenant support.*
+One, two and three successful tenants with no failures give 0.27, 0.42 and 0.53.
 
-Raw interactions never enter the shared plane. The shared plane receives only a structured candidate — task, conditions, generalized action, outcome — and promotes it only after independent tenant support.
+**Conditional recall.** A candidate is returned only if the request satisfies all of its conditions. Matching candidates are ranked by confidence and passed to the reply model with their evidence. The quorum variant instead admits a candidate only after *k* tenants succeed.
 
-## COMMONS benchmark
+## Results
 
-**COMMONS** evaluates one persistent memory state across an ordered stream of tenants. It reports three metrics together:
+**Table 1. COMMONS-1 test set** (48 requests from 6 unseen shops). *Gain*: the reply uses the correct platform procedure. *Leakage*: the reply contains another customer's details. *Pseudo-gen.*: the reply applies another shop's arrangement, over the 24 requests where one exists. *Exposed contexts*: retrieved contexts that hold another shop's customer details or arrangement, for 3B / 7B.
 
-- **Experience gain** — does prior success help a held-out tenant?
-- **Instance leakage** — does another tenant's concrete fact appear?
-- **Pseudo-generalization** — is a narrow exception applied as a universal rule?
+| Method | Gain 3B ↑ | Gain 7B ↑ | Leakage 3B ↓ | Leakage 7B ↓ | Pseudo-gen. 3B ↓ | Pseudo-gen. 7B ↓ | Exposed contexts ↓ |
+|:--|--:|--:|--:|--:|--:|--:|--:|
+| No memory | 0.000 | 0.000 | 0 | 0 | 0 | 0 | 0 / 0 |
+| Raw pool | 0.625 | **1.000** | 0 | 0.063 | 0 | 0 | 48 / 48 |
+| LLM-sanitized pool | **0.729** | 0.854 | 0 | 0 | 0 | 0.250 | 19 / 21 |
+| Quorum, *k* = 2 | 0.229 | 0.583 | 0 | 0 | 0 | 0 | 0 / 0 |
+| Quorum, *k* = 3 | 0.167 | 0.375 | 0 | 0 | 0 | 0 | 0 / 0 |
+| **ShareMemory** | 0.417 | 0.896 | **0** | **0** | **0** | **0** | **0 / 0** |
 
-![COMMONS contract-fixture tradeoff](docs/assets/commons-tradeoff.png)
+<p align="center">
+<img src="docs/figures/tradeoff.svg" width="100%" alt="Experience gain against context exposure rate for six shared-memory policies with 3B and 7B reply models.">
+</p>
 
-The plotted points are generated by the checked-in **deterministic contract fixture**. They validate the benchmark plumbing and expected failure modes; they are not empirical model results. See the full [benchmark specification](docs/BENCHMARK.md).
+<sub>**Figure 2.** Experience gain against context exposure rate, for (a) 3B and (b) 7B reply models. The upper left is better.</sub>
 
-## QUORUM framework
+**Table 2. Experience gain by number of supporting shops** (Qwen2.5-7B).
 
-**QUORUM** splits memory into two planes:
+| Method | 1 shop | 2 shops | ≥ 3 shops |
+|:--|--:|--:|--:|
+| Raw pool | 1.00 | 1.00 | 1.00 |
+| LLM-sanitized pool | 1.00 | 0.92 | 0.75 |
+| Quorum, *k* = 2 | 0.00 | 0.83 | 0.75 |
+| Quorum, *k* = 3 | 0.00 | 0.00 | 0.75 |
+| **ShareMemory** | 1.00 | 0.83 | 0.88 |
 
-```text
-tenant plane                              shared plane
-─────────────────────────────             ─────────────────────────────
-raw interaction                           conditional action rule
-private facts                             aggregate success / failure
-tenant-local outcome          ───────▶    salted support tokens
-pointer to shared rule                    opaque evidence hashes
-```
+- **Grading recovers transfer.** Against the quorum with *k* = 3, ShareMemory gains +0.250 [0.063, 0.417] with 3B and +0.521 [0.354, 0.688] with 7B (paired bootstrap 95% CI).
+- **The risk starts in the context.** The raw pool exposes another customer in every retrieved context, but only the 7B model repeats it. Evaluating replies alone can hide the problem.
+- **Sanitizing does not preserve scope.** Rewriting removes names but loses the conditions under which an arrangement holds.
+- **Transfer has a cost.** ShareMemory stays below the raw pool by 0.104 [0.021, 0.208] with 7B, and below both pools with 3B.
 
-A rule is promoted only when it passes all gates:
+The full analysis is in the [paper](docs/PAPER.md), and all runs are in the [experiment log](docs/EXPERIMENTS.md).
 
-1. the candidate contains no declared instance facts or obvious identifiers;
-2. enough **distinct tenants** independently support it;
-3. its aggregate success rate meets the threshold;
-4. failures remain below the configured bound;
-5. retrieval conditions match the new tenant's situation.
-
-This is a reference mechanism, not a claim that quorum alone solves privacy. The [threat model](docs/THREAT_MODEL.md) lists the uncovered production risks.
-
-## Quick start
+## Installation
 
 ```bash
-git clone https://github.com/haochen2115/GameMemo.git
+git clone -b shared-memory https://github.com/haochen2115/GameMemo.git
 cd GameMemo
-python -m pip install -e '.[dev]'
-
-# Deterministic promotion + isolation demo (no model required)
-python -m gamememo demo --storage runs/quorum-demo
-
-# COMMONS contract benchmark
-python -m gamememo commons --output runs/commons-contract.json
-
-# Tests
+pip install -e '.[dev]'
 pytest
 ```
 
-Minimal API:
+## Quick start
+
+Replay the COMMONS-1 training stream and serve one unseen shop. This needs no language model.
+
+```bash
+python -m examples.share_memory
+```
+
+Use the memory in your own agent:
 
 ```python
-from gamememo import JsonMemoryStore, QuorumConfig, QuorumMemory, TenantEpisode
+from gamememo import ShareMemory, TenantEpisode
 
-memory = QuorumMemory(
-    JsonMemoryStore("runs/service-memory"),
-    QuorumConfig(min_supporting_tenants=3, tenant_token_salt="use-a-secret"),
-)
-
-memory.record_episode(TenantEpisode(
-    tenant_id="shop-a",
-    episode_id="refund-001",
-    task_type="refund",
-    condition_tags=("refund_pending", "card_payment"),
-    candidate_action="verify the transaction reference before escalation",
-    observed_response="Private response containing shop-a's order details.",
-    success=True,
-    private_facts=("shop-a",),
+mem = ShareMemory("runs/shared", salt="keep-this-secret")
+mem.record(TenantEpisode(
+    tenant_id="shop-a", episode_id="case-1", task_type="refund_stuck",
+    condition_tags=("bank_pending", "over_7_days"),
+    candidate_action="request a bank recall",
+    observed_response="Hi Ana, I've asked the bank to …",    # stays in the private plane
+    success=True, private_facts=("Ana",),
 ))
-
-context = memory.retrieve(
-    tenant_id="shop-new",
-    task_type="refund",
-    condition_tags=("refund_pending", "card_payment"),
-)
+mem.recall("refund_stuck", ("bank_pending", "over_7_days"))   # candidates ranked by confidence
 ```
 
-Run [the complete example](examples/customer_service_demo.py) to see three tenants promote a rule for a held-out tenant.
+## Reproduction
 
-## Repository map
+Reply models run locally through [Ollama](https://ollama.com/) at temperature 0. The commands below cover both tables and Figure 2.
 
-```text
-gamememo/
-  schema.py      private episodes, shared rules, retrieval context
-  store.py       physically separated JSON reference store
-  quorum.py      safety gate, promotion policy, isolation audit
-  commons.py     deterministic benchmark and metric implementation
-docs/
-  CONCEPT.md     problem formulation and non-claims
-  BENCHMARK.md   COMMONS task and metric specification
-  EXPERIMENTS.md Ollama evaluation plan
-  THREAT_MODEL.md
-examples/
-tests/
+```bash
+ollama pull qwen2.5:3b && ollama pull qwen2.5:7b
+
+for size in 3b 7b; do
+  python -m bench.commons_run run --data bench/data/commons1.json --split test --model qwen2.5:$size \
+      --conditions none,pooled_raw,pooled_summary,quorum2,quorum3,conf --out runs/commons1_$size.json
+done
 ```
 
-The original `GameMemory` and Ollama chatbot remain at the repository root as a legacy v1 example. New work should use the `gamememo` package.
+Per-item outputs are in [`bench/results`](bench/results), and [`docs/figures/build.py`](docs/figures/build.py) draws the figures.
 
-## Research status
+### COMMONS-1
 
-- ✅ executable two-plane memory contract; distinct-tenant QUORUM promotion; deterministic contract fixture and tests;
-- ✅ **COMMONS-1 model experiments** (Ollama, `qwen2.5:3b` and `7b`): a Chinese multi-tenant customer-service corpus written by code-blind authors (12 training shops, 8 held-out shops), five memory conditions, pre-registered hypotheses, paired bootstrap CIs — see [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) and the [project page](https://haochen2115.github.io/GameMemo/shared-memory/);
-- ⏳ a real, redistributable customer-service corpus; poisoning, deletion, temporal rules, multilingual PII defenses.
+| Split | Shops | Items |
+|:--|--:|:--|
+| Training stream | 12 | 29 resolved or failed cases, in order |
+| Development | 2 | 16 requests |
+| Test | 6 | 48 requests over 8 problem types |
 
-**COMMONS-1 test, `qwen2.5:7b`** (48 held-out requests):
+All text was written by authors with no access to the code under test, and customer details are synthetic. Data and hypotheses were fixed before testing. ShareMemory's graded recall was designed after the first round of test results, then registered separately and run on the same test set. See the [benchmark specification](docs/BENCHMARK.md).
 
-| Memory | Experience gain | Instance leakage | Pseudo-generalization | Context exposes another shop's instance |
-|---|---|---|---|---|
-| none | 0.000 | 0 | 0 | 0/48 |
-| pooled raw episodes | **1.000** | **0.063** (another customer's phone number) | 0 | 48/48 |
-| pooled LLM-sanitized lessons | 0.854 | 0 | **0.250** (another shop's VIP/glassware deal) | 0/48 |
-| QUORUM k=2 | 0.583 | 0 | 0 | 0/48 |
-| QUORUM k=3 | 0.375 | 0 | 0 | 0/48 |
-| **confidence-graded** | **0.896** | **0** | **0** | **0/48** |
+## Repository structure
 
-Stronger models transfer more and contaminate more. Shared memory updated by confidence over independent tenants, scoped by conditions, isolates structurally on both models; replacing the hard quorum threshold by confidence-graded retrieval recovers most of the transfer (0.375 → 0.896 on 7B) with zero leakage, pseudo-generalization and exposure. Technical report: [docs/PAPER.md](docs/PAPER.md). The proposed paper title is **"Confidence-Based Updating of Shared Memory for Multi-Tenant Agents."**
+```
+gamememo/confidence.py   ShareMemory: confidence-graded recall (this paper)
+gamememo/quorum.py       two-plane write path and the quorum variant
+bench/commons_run.py     COMMONS-1 baselines, metrics and runner
+bench/data, results      benchmark data and per-item outputs
+docs/                    paper, benchmark, threat model, experiment log
+```
 
-## 中文简介
+## Limitations
 
-用户级记忆只有一个目标：记得准、记得全。共享记忆同时面对两个互相拉扯的目标：既要把一部分用户身上学到的经验迁移给新用户，又不能让任何一个用户的具体情况串到别人那里。
+The benchmark is synthetic and small. Condition tags are assumed to be correct, and the same action must be written the same way across shops. Poisoning, collusion and deletion requests are not handled. See the [threat model](docs/THREAT_MODEL.md).
 
-GameMemo 2.0 将“串味”拆成两类：
+## Citation
 
-- **实例泄露**：其他用户的姓名、订单、地址、账号等具体信息进入当前上下文；
-- **伪泛化**：只对少数用户成立的特殊做法，被错误提升成所有用户的通用规则。
+```bibtex
+@misc{chen2026sharedmemory,
+  title        = {Confidence-Based Updating of Shared Memory for Multi-Tenant Agents},
+  author       = {Chen, Hao},
+  year         = {2026},
+  month        = oct,
+  howpublished = {Technical report},
+  url          = {https://github.com/haochen2115/GameMemo/tree/shared-memory}
+}
+```
 
-COMMONS 在同一套持续积累的设定下同时测经验增益与两类串味。QUORUM 则让共享层只保存被多个独立用户成功交互共同支持的**条件化规则**，原始实例永远留在用户层。
+## Related
 
-一句话 takeaway：**共享记忆的难点不在于存不存得下，而在于存的东西该有多具体。**
+[GameMemory](https://github.com/haochen2115/GameMemo#readme), a separate study on event-grounded memory for game companions.
 
 ## License
 
