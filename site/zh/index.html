@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GameMemo</title>
+<meta name="description" content="关于大语言模型智能体长期记忆的研究">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main>
+<header>
+<h1>GameMemo</h1>
+<nav class="links"><a href="https://github.com/haochen2115/GameMemo">GitHub</a><a href="../" lang="en" hreflang="en">English</a></nav>
+</header>
+<article class="work">
+<h2><a href="../game-memory/zh/" lang="en">Event-Grounded Memory for Game Companions</a></h2>
+<p class="date">面向游戏陪伴的事件流记忆<br>Hao Chen · 技术报告，2026 年 10 月</p>
+<a href="../game-memory/zh/"><img src="../assets/game-memory-overview.svg" alt="GameMemory 方法总览" width="1600" height="800"></a>
+<p>游戏陪伴听到的话很少，却能看到每一局。本文把对局流变成记忆的系统记录、对话的锚点和回忆的触发器。在输入完全相同时，事件触发回忆得分 0.765，检索为 0.452。</p>
+<nav class="links"><a href="../game-memory/zh/">项目页</a><a href="https://github.com/haochen2115/GameMemo/blob/main/docs/PAPER.md">论文</a><a href="https://github.com/haochen2115/GameMemo">代码</a></nav>
+</article>
+<article class="work">
+<h2><a href="../shared-memory/zh/" lang="en">Confidence-Based Updating of Shared Memory for Multi-Tenant Agents</a></h2>
+<p class="date">基于置信度的多租户共享记忆更新<br>Hao Chen · 技术报告，2026 年 10 月</p>
+<a href="../shared-memory/zh/"><img src="../assets/shared-memory-overview.svg" alt="ShareMemory 方法总览" width="1600" height="800"></a>
+<p>服务多个租户的智能体应当复用别处有效的做法，同时不扩散私有信息或某个租户的专属约定。本文按独立租户的置信度更新共享记忆。在 COMMONS-1 上没有出现污染，7B 模型的经验增益为 0.896，直接共享原始记录为 1.000。</p>
+<nav class="links"><a href="../shared-memory/zh/">项目页</a><a href="https://github.com/haochen2115/GameMemo/blob/shared-memory/docs/PAPER.md">论文</a><a href="https://github.com/haochen2115/GameMemo/tree/shared-memory">代码</a></nav>
+</article>
+</main>
+<footer>MIT License</footer>
+</body>
+</html>

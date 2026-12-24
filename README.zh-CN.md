@@ -6,7 +6,7 @@
 
 面向游戏陪伴的事件流记忆<br>技术报告，2026 年 10 月
 
-[![Paper](https://img.shields.io/badge/Paper-technical%20report-b31b1b)](docs/PAPER.md) [![Project page](https://img.shields.io/badge/Project-page-2f66a9)](https://haochen2115.github.io/GameMemo/game-memory/) [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-3776ab)](pyproject.toml) [![License: MIT](https://img.shields.io/badge/License-MIT-2b7f5c)](LICENSE)
+[![Paper](https://img.shields.io/badge/Paper-technical%20report-b31b1b)](docs/PAPER.md) [![Project page](https://img.shields.io/badge/Project-page-2f66a9)](https://haochen2115.github.io/GameMemo/game-memory/zh/) [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-3776ab)](pyproject.toml) [![License: MIT](https://img.shields.io/badge/License-MIT-2b7f5c)](LICENSE)
 
 [摘要](#摘要) | [方法](#方法) | [实验结果](#实验结果) | [快速开始](#快速开始) | [复现](#复现) | [引用](#引用) | [English](README.md)
 
