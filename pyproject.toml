@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gamememo"
 version = "0.2.0.dev0"
-description = "Long-term, human-like memory for game AI assistants"
+description = "Memory for agents: GameMemory knows when to speak, ShareMemory knows what not to say"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
