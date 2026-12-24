@@ -6,12 +6,12 @@
 
 ## 分支结构
 
-两个研究方向的代码、数据和论文都在 `main`：GameMemory 在 `gamememo/game/`，ShareMemory 在 `gamememo/shared/`（文档在 `docs/shared/`）。`shared-memory` 分支保留 ShareMemory 的开发历史，其余都是历史实验分支。
+本仓库按**研究创新点**分成两个正式分支，其余都是历史实验分支。
 
 | 分支 | 内容 | 状态 |
 |---|---|---|
-| `main` | **GameMemory**：面向游戏陪伴的事件触发记忆（对局账本 + 原话日志 + 意图索引），以及它所依赖的原话记忆（P7 / P8）；以及并入的 **ShareMemory**。论文 `docs/PAPER.md`，主页 https://haochen2115.github.io/GameMemo/game-memory/ | 正式版，默认分支 |
-| `shared-memory` | **Shared Memory Is Harder**：多租户客服智能体的共享记忆（QUORUM 机制、COMMONS 基准、威胁模型）。主页 https://haochen2115.github.io/GameMemo/shared-memory/ | 开发历史，内容已并入 `main` |
+| `main` | **GameMemory**：面向游戏陪伴的事件触发记忆（对局账本 + 原话日志 + 意图索引），以及它所依赖的原话记忆（P7 / P8）。论文 `docs/PAPER.md`，主页 https://haochen2115.github.io/GameMemo/game-memory/ | 正式版，默认分支 |
+| `shared-memory` | **Shared Memory Is Harder**：多租户客服智能体的共享记忆（QUORUM 机制、COMMONS 基准、威胁模型）。主页 https://haochen2115.github.io/GameMemo/shared-memory/ | 正式版（研究预览：机制和基准规范已可执行，模型实验待做） |
 | `gh-pages` | 项目主页的发布内容，由 `main` 上的 `site/` 生成 | 自动 |
 | `archive/v0-keyword-baseline` | v0 的冻结快照 | 只读 |
 | `exp/personal-memory-v2-foundation` | v2 检索与写入重构（原 `research/personal-memory-foundation`） | 历史，已合入 |

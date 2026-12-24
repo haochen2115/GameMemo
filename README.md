@@ -1,16 +1,14 @@
 <div align="center">
 
-<a href="#gamememory"><img src="docs/figures/hero.svg" width="100%" alt="GameMemo. GameMemory knows when to speak; ShareMemory knows what not to say."></a>
+<img src="docs/figures/hero.svg" width="100%" alt="GameMemory. Memory that knows when to speak.">
 
-**Memory for agents that know when to speak, and what not to say.**
+**A game companion that brings up the right thing at the right moment, without being asked.**
 
-[GameMemory](#gamememory) · [ShareMemory](#sharememory) · [Try it](#try-it) · [Project page](https://haochen2115.github.io/GameMemo/) · [中文](README.zh-CN.md)
+[Paper](docs/PAPER.md) · [Experiments](docs/EXPERIMENTS.md) · [Try it](#try-it) · [Project page](https://haochen2115.github.io/GameMemo/game-memory/) · [中文](README.zh-CN.md)
 
 </div>
 
-Most agent memory waits for a question, then searches old text for an answer. GameMemo is two studies of what that misses. **GameMemory** gives a game companion the right thing to say at the right moment, without being asked. **ShareMemory** lets one agent learn from many customers without passing any of them on to the next.
-
-## GameMemory
+Most agent memory waits for a question, then searches old text for an answer. A game companion needs the opposite: to notice, on its own, that something a player said weeks ago matters right now.
 
 ![A timeline of 49 real benchmark matches. The player swears off a hero without naming it on June 19. GameMemory stays silent for 47 games and brings it up on July 11, when the hero is picked again.](docs/figures/game-memory.svg)
 
@@ -22,47 +20,27 @@ Players say things that only matter later: *never touching this hero again*, *wh
 - **Promises become triggers.** A vow, a goal or a house rule turns into a condition on future matches.
 - **Memory decides when, the model decides how.** Nothing due means no LLM call and no message.
 
+## Results
+
 ![GameMemory caught 21 of 48 moments with 0 false alarms of 67. Long context: 4 and 23. Mem0: 1 and 39. Retrieval: 0 and 15.](docs/figures/game-results.svg)
 
 <sub>Every system received the same chats and match records. Reply model: Qwen2.5-3B. [Experiment E23](docs/EXPERIMENTS.md)</sub>
 
 The trigger itself fires at **47 of 48** right moments and none of the 67 wrong ones. The small reply model then loses some of them in the wording. In a separate run with a 7B model, 40 of 48 came through, still with no false alarms.
 
-[Read the paper](docs/PAPER.md) · [Code](gamememo/game) · [All experiments](docs/EXPERIMENTS.md)
-
-## ShareMemory
-
-![One shop solves a stuck parcel. Sharing every record sends that customer's phone number to strangers at other shops. ShareMemory passes on only the fix.](docs/figures/share-memory.svg)
-
-<sub>Two Qwen2.5-7B replies to the same customer, excerpted and translated from Chinese. All customers and details are synthetic.</sub>
-
-An agent that serves many shops should get better with each one. But a useful record holds two things at once: a fix anyone can use, and a customer nobody else should hear about.
-
-- **Records stay home.** Only the structured fix and its conditions enter the shared layer.
-- **Confidence comes from independent shops.** One success gives 0.27, two give 0.42, three give 0.53. Repeats from the same shop don't count.
-- **Exceptions keep their conditions.** One shop's VIP deal never becomes everyone's policy.
-
-![ShareMemory reused 43 of 48 fixes with 0 exposed contexts. A 3-shop quorum: 18 and 0. LLM-sanitized notes: 41 and 21. Raw records: 48 and 48.](docs/figures/share-results.svg)
-
-<sub>COMMONS-1 test set, 48 requests from six unseen shops, Qwen2.5-7B. "Exposing" means the context held another shop's customer details or private deal.</sub>
-
-Asking an LLM to anonymize the records removes the names but not the damage: in 6 of 24 cases where it could happen, the agent promised customers a perk that belonged to another shop. ShareMemory did so in none.
-
-[Read the paper](docs/shared/PAPER.md) · [Code](gamememo/shared) · [Threat model](docs/shared/THREAT_MODEL.md) · [All experiments](docs/shared/EXPERIMENTS.md)
+Asked direct questions about rank, win rates and streaks, GameMemory answers **94%** of them correctly, against 31% for long context and 24% for retrieval over the same records. [Experiment E20](docs/EXPERIMENTS.md)
 
 ## Try it
 
-Both stories above run from the benchmark data in a few seconds, with no model and no API key.
+The story above replays from the benchmark data in a few seconds, with no model and no API key.
 
 ```bash
 git clone https://github.com/haochen2115/GameMemo.git && cd GameMemo
 pip install -e .
-
 python -m examples.game_memory     # 47 silent games, then the reminder
-python -m examples.share_memory    # the fix crosses over, the customer doesn't
 ```
 
-In your own agent:
+In your own companion:
 
 ```python
 from gamememo.game.memory import GameMemory
@@ -75,46 +53,27 @@ mem.ingest_matches([match])
 mem.moment(match)                    # what to bring up now, or None
 ```
 
-```python
-from gamememo.shared import ShareMemory, TenantEpisode
-
-mem = ShareMemory("runs/shared", salt="keep-this-secret")
-mem.record(TenantEpisode(
-    tenant_id="shop-a", episode_id="case-1", task_type="parcel_stalled",
-    condition_tags=("over_72_hours",), candidate_action="open a carrier trace",
-    observed_response="Hi Ana, I've opened a trace …", success=True, private_facts=("Ana",),
-))
-mem.recall("parcel_stalled", ("over_72_hours",))    # fixes, ranked by confidence
-```
-
 GameMemory currently understands Chinese chat and *Honor of Kings* matches. A match is a dict with `time`, `season`, `mode`, `hero`, `position`, `win`, `k`, `d`, `a`, `rank_before`, `rank_after` and `duo`.
 
 ## How far to trust this
 
-Test sets were fixed before any system ran, hypotheses were written down first, and the ones that failed are in the logs. The dialogue was written by authors who had not seen the code. But the data is simulated and the test sets are small, so treat these as controlled results and not as production numbers.
-
-ShareMemory also relies on accurate condition tags, and does not yet defend against poisoned records or handle deletion requests.
+Test sets were fixed before any system ran, hypotheses were written down first, and the ones that failed are in the [experiment log](docs/EXPERIMENTS.md). The dialogue was written by authors who had not seen the code. But the data is simulated and the test sets are small, so treat these as controlled results and not as production numbers.
 
 <details>
 <summary>Reproduce the model results</summary>
 
 ```bash
 pip install -e '.[dev]' && pytest
-ollama pull qwen2.5:3b && ollama pull qwen2.5:7b
+ollama pull qwen2.5:3b
 
-# GameMemory, equal information
 python -m bench.run_moments --data bench/data/e2e_g2.json --split test --context-first \
     --contexts gamememo,rag_all,full_all
-
-# ShareMemory
-python -m bench.commons_run run --data bench/data/commons1.json --split test --model qwen2.5:7b \
-    --conditions pooled_raw,pooled_summary,quorum3,conf --out runs/commons1_7b.json
 ```
 
-The Mem0 baseline needs an extra build step, described in the [paper's appendix](docs/PAPER.md). The figures are drawn from the committed results by [`docs/figures/build.py`](docs/figures/build.py).
+The Mem0 baseline needs an extra build step, described in the [paper’s appendix](docs/PAPER.md). The figures are drawn from the committed results by [`docs/figures/build.py`](docs/figures/build.py).
 
 </details>
 
 ---
 
-[MIT license](LICENSE) · [Findings on verbatim vs rewritten memory](docs/FINDINGS.md) · [Branches](docs/BRANCHING.md)
+[MIT license](LICENSE) · [Verbatim vs rewritten memory](docs/FINDINGS.md) · Also from this project: [ShareMemory](https://github.com/haochen2115/GameMemo/tree/shared-memory#readme)
