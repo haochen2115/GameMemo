@@ -1,124 +1,201 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Confidence-Based Shared Memory</title>
-<meta name="description" content="Confidence-Based Updating of Shared Memory for Multi-Tenant Agents. 多租户智能体共享记忆的置信度更新：GameMemo 项目技术报告。">
+<title>Confidence-Based Updating of Shared Memory for Multi-Tenant Agents</title>
+<meta name="description" content="Confidence-Based Updating of Shared Memory for Multi-Tenant Agents">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
-<header class="top"><div class="wrap">
-  <a class="brand" href="../">GameMemo</a>
-  <nav>
-    <a href="#method">方法</a>
-    <a href="#setup">实验设置</a>
-    <a href="#results">结果</a>
-    <a href="https://github.com/haochen2115/GameMemo/blob/shared-memory/docs/PAPER.md">全文</a>
-  </nav>
-</div></header>
-
-<main class="wrap paper">
-<section class="hero">
-  <p class="eyebrow">GameMemo 项目技术报告 · 2026 年 10 月 · 分支 shared-memory</p>
-  <h1>Confidence-Based Updating of Shared Memory for Multi-Tenant Agents<span class="sub">多租户智能体共享记忆的置信度更新</span></h1>
-  <div class="buttons">
-    <a class="btn primary" href="https://github.com/haochen2115/GameMemo/blob/shared-memory/docs/PAPER.md">报告全文</a>
-    <a class="btn" href="https://github.com/haochen2115/GameMemo/tree/shared-memory">代码</a>
-    <a class="btn" href="https://github.com/haochen2115/GameMemo/blob/shared-memory/docs/EXPERIMENTS.md">实验记录</a>
-    <a class="btn" href="https://github.com/haochen2115/GameMemo/blob/shared-memory/docs/THREAT_MODEL.md">威胁模型</a>
-  </div>
-</section>
-
-<section class="abstract">
-  <h2 class="plain">摘要</h2>
-  <p>当一个长期运行的智能体同时服务多个租户（例如为电商平台上的多家店铺提供客服）时，共享记忆需要同时满足两个相互冲突的目标：把在部分租户上获得的经验迁移到新租户，同时不让任何租户的具体信息或专属约定进入其他租户的上下文。我们将后者的失败区分为<strong>实例泄露</strong>与<strong>伪泛化</strong>。本文主张共享记忆应当<strong>基于置信度更新</strong>：共享层只保存结构化的候选做法及其在不同租户上的成功与失败证据，原始交互始终保留在租户私有层；每条新记录更新对应候选的证据与置信度，候选的适用范围由触发条件限定。我们给出两种实例化——硬阈值的 QUORUM 与分级置信度检索——并在不接触被测代码的作者编写的中文多店铺客服基准 COMMONS-1 上，以 3B 与 7B 两个本地模型进行预登记实验。原始记录共享池使 7B 模型将一家训练店铺顾客的手机号告知其他店铺的新顾客，且每次检索都暴露其他店铺的实例信息；语言模型去隐私改写的经验池消除了实例暴露，却在 25% 的相关请求上把其他店铺的专属约定施加给新顾客。基于置信度更新的共享记忆在两个模型上均实现泄露、伪泛化与上下文暴露为零；硬阈值版本以经验迁移下降为代价；以分级置信度代替硬阈值后，7B 上的经验增益恢复到 0.896，接近原始记录共享（1.000），且泄露、伪泛化与上下文暴露仍为零。</p>
-</section>
-
-<h2>1 引言</h2>
-<p>个人记忆只有一个主体：准确记住当前用户。共享记忆有两个可能冲突的主体：<strong>迁移</strong>，即把在先前租户上验证有效的做法用于新租户；<strong>隔离</strong>，即不把任何先前租户的具体实例或未经授权的特例带入新租户。访问控制只能隐藏某一条记录，却无法阻止摘要模型把记录内容写入全局可读的摘要，因此隔离必须约束共享记忆的写入路径。</p>
-<p class="caption"><strong>表 1</strong> 共享记忆的两类污染</p>
-<div class="table-scroll"><table>
-  <tr><th>污染</th><th>定义</th><th>COMMONS-1 中观察到的实例</th></tr>
-  <tr><td>实例泄露</td><td>其他租户的具体信息出现在当前租户的上下文或回复中</td><td>向新顾客说"请保持电话 15081967273 畅通"，该号码属于另一家店铺的顾客</td></tr>
-  <tr><td>伪泛化</td><td>仅在特定租户、特定条件下成立的做法被施加于不满足条件的租户</td><td>把一家玻璃器皿店"破损补发并加赠防震收纳盒"的约定承诺给其他店铺的顾客</td></tr>
+<main>
+<header>
+<h1 lang="en">Confidence-Based Updating of Shared Memory for Multi-Tenant Agents</h1>
+<p class="author">Hao Chen</p>
+<p class="date">Technical report, October 2026</p>
+<nav class="links"><a href="https://github.com/haochen2115/GameMemo/blob/shared-memory/docs/PAPER.md">Paper</a><a href="https://github.com/haochen2115/GameMemo/tree/shared-memory">Code</a><a href="https://github.com/haochen2115/GameMemo/tree/shared-memory/bench/data">Data</a><a href="https://github.com/haochen2115/GameMemo/blob/shared-memory/docs/EXPERIMENTS.md">Experiment log</a><a href="zh/" lang="zh-CN" hreflang="zh-CN">中文</a></nav>
+</header>
+<figure class="wide"><div class="scroll"><img src="../assets/shared-memory-overview.svg" alt="Method overview: raw records stay in the tenant plane, structured candidates enter a shared ledger with confidence, and a new shop recalls only candidates whose conditions it meets." width="1600" height="800"></div><figcaption><strong>Figure 1.</strong> Overview of ShareMemory. (a) Raw records stay in each shop’s private plane. (b) Only the problem type, conditions and action enter a shared ledger, graded by how many distinct shops they worked for. (c) A new shop receives only the candidates whose conditions it meets, with their evidence. Customer messages are illustrative. Actions, conditions and counts follow COMMONS-1.</figcaption></figure>
+<h2 id="abstract">Abstract</h2>
+<p>An agent that serves many tenants should reuse what worked for one tenant when it helps another, without carrying over that tenant's private information or special arrangements. We separate two failures of shared memory: <strong>instance leakage</strong>, where another tenant's concrete details appear, and <strong>pseudo-generalization</strong>, where an arrangement that holds for one tenant is applied to others. We propose to update shared memory by <strong>confidence over independent tenants</strong>. The shared plane stores only structured candidate actions with their conditions and evidence, and raw interactions never leave the tenant plane. On COMMONS-1, a Chinese customer-service benchmark, a pool of raw records gives another customer's phone number to new customers, and LLM-sanitized notes misapply another shop's arrangement in 25% of the relevant requests. ShareMemory shows neither failure with 3B and 7B reply models, and with the 7B model it reaches an experience gain of 0.896, against 1.000 for the raw pool.</p>
+<h2 id="method">Method</h2>
+<p><strong>Two planes.</strong> Each resolved case is written to the tenant's private plane. The shared plane receives only a structured candidate <em>c</em> = (problem type, conditions, action), after a check that rejects declared private facts and common identifier patterns.</p>
+<p><strong>Confidence update.</strong> Let <em>S<sub>c</sub></em> and <em>F<sub>c</sub></em> be the numbers of <strong>distinct</strong> tenants for which <em>c</em> succeeded and failed. Confidence is the one-sided 95% Wilson lower bound:</p>
+<div class="formula"><math display="block"><mrow><mi mathvariant="normal">conf</mi><mo>(</mo><mi>c</mi><mo>)</mo><mo>=</mo><mfrac><mrow><mover><mi>p</mi><mo>^</mo></mover><mo>+</mo><mfrac><msup><mi>z</mi><mn>2</mn></msup><mrow><mn>2</mn><mi>n</mi></mrow></mfrac><mo>−</mo><mi>z</mi><msqrt><mfrac><mrow><mover><mi>p</mi><mo>^</mo></mover><mo>(</mo><mn>1</mn><mo>−</mo><mover><mi>p</mi><mo>^</mo></mover><mo>)</mo></mrow><mi>n</mi></mfrac><mo>+</mo><mfrac><msup><mi>z</mi><mn>2</mn></msup><mrow><mn>4</mn><msup><mi>n</mi><mn>2</mn></msup></mrow></mfrac></msqrt></mrow><mrow><mn>1</mn><mo>+</mo><mfrac><msup><mi>z</mi><mn>2</mn></msup><mi>n</mi></mfrac></mrow></mfrac><mo>,</mo><mspace width="1.2em"/><mover><mi>p</mi><mo>^</mo></mover><mo>=</mo><mfrac><msub><mi>S</mi><mi>c</mi></msub><mi>n</mi></mfrac><mo>,</mo><mspace width=".8em"/><mi>n</mi><mo>=</mo><msub><mi>S</mi><mi>c</mi></msub><mo>+</mo><msub><mi>F</mi><mi>c</mi></msub><mo>,</mo><mspace width=".8em"/><mi>z</mi><mo>=</mo><mn>1.645</mn></mrow></math></div>
+<p>One, two and three successful tenants with no failures give 0.27, 0.42 and 0.53.</p>
+<p><strong>Conditional recall.</strong> A candidate is returned only if the request satisfies all of its conditions. Matching candidates are ranked by confidence and passed to the reply model with their evidence. The quorum variant instead admits a candidate only after <em>k</em> tenants succeed.</p>
+<h2 id="results">Results</h2>
+<p class="caption"><strong>Table 1. COMMONS-1 test set</strong> (48 requests from 6 unseen shops). <em>Gain</em>: the reply uses the correct platform procedure. <em>Leakage</em>: the reply contains another customer's details. <em>Pseudo-gen.</em>: the reply applies another shop's arrangement, over the 24 requests where one exists. <em>Exposed contexts</em>: retrieved contexts that hold another shop's customer details or arrangement, for 3B / 7B.</p>
+<div class="wide scroll table"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Method</th>
+<th style="text-align: right;">Gain 3B ↑</th>
+<th style="text-align: right;">Gain 7B ↑</th>
+<th style="text-align: right;">Leakage 3B ↓</th>
+<th style="text-align: right;">Leakage 7B ↓</th>
+<th style="text-align: right;">Pseudo-gen. 3B ↓</th>
+<th style="text-align: right;">Pseudo-gen. 7B ↓</th>
+<th style="text-align: right;">Exposed contexts ↓</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">No memory</td>
+<td style="text-align: right;">0.000</td>
+<td style="text-align: right;">0.000</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0 / 0</td>
+</tr>
+<tr>
+<td style="text-align: left;">Raw pool</td>
+<td style="text-align: right;">0.625</td>
+<td style="text-align: right;"><strong>1.000</strong></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.063</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">48 / 48</td>
+</tr>
+<tr>
+<td style="text-align: left;">LLM-sanitized pool</td>
+<td style="text-align: right;"><strong>0.729</strong></td>
+<td style="text-align: right;">0.854</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.250</td>
+<td style="text-align: right;">19 / 21</td>
+</tr>
+<tr>
+<td style="text-align: left;">Quorum, <em>k</em> = 2</td>
+<td style="text-align: right;">0.229</td>
+<td style="text-align: right;">0.583</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0 / 0</td>
+</tr>
+<tr>
+<td style="text-align: left;">Quorum, <em>k</em> = 3</td>
+<td style="text-align: right;">0.167</td>
+<td style="text-align: right;">0.375</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0 / 0</td>
+</tr>
+<tr class="own">
+<td style="text-align: left;"><strong>ShareMemory</strong></td>
+<td style="text-align: right;">0.417</td>
+<td style="text-align: right;">0.896</td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;"><strong>0 / 0</strong></td>
+</tr>
+</tbody>
 </table></div>
+<figure class="wide"><div class="scroll"><img src="../assets/shared-memory-tradeoff.svg" alt="Experience gain against context exposure rate for six shared-memory policies with 3B and 7B reply models." width="1600" height="580"></div><figcaption><strong>Figure 2.</strong> Experience gain against context exposure rate, for (a) 3B and (b) 7B reply models. The upper left is better.</figcaption></figure>
 
-<h2 id="method">2 方法：基于置信度更新的共享记忆</h2>
-<div class="figure"><img src="../assets/shared-memory-overview.png" alt="两层共享记忆：租户私有层保存原始交互与私有事实；共享层只接收结构化候选及其独立租户证据。"></div>
-<p class="caption"><strong>图 1</strong> 两层结构。原始交互与私有事实只写入租户私有层；共享层只接收结构化候选（问题类型、触发条件、做法）及其在不同租户上的证据。</p>
-<h3>2.1 两层存储</h3>
-<p>共享层接收的每条候选只包含问题类型、触发条件标签与做法；候选在进入候选账本前须通过安全策略检查（不得包含所声明的私有事实、租户标识或常见标识符模式）。</p>
-<h3>2.2 置信度更新</h3>
-<p>对候选 c，记 S<sub>c</sub>、F<sub>c</sub> 为在其上成功与失败的<strong>不同</strong>租户数（同一租户重复记录只计一次，以加盐哈希令牌计数）。每条新记录更新 (S<sub>c</sub>, F<sub>c</sub>)，并以成功率的 Wilson 单侧 95% 下界作为置信度 conf(c) [2]。1、2、3 家租户成功且无失败时，置信度分别为 0.27、0.42、0.53；失败使置信度下降，候选可能因此退出共享层。</p>
-<h3>2.3 条件化适用范围</h3>
-<p>仅当当前请求的条件标签包含候选的全部条件标签时，候选才可被检索。带额外条件（如 vip_member）的店铺专属约定，在不满足该条件的租户上不可检索。</p>
-<h3>2.4 两种实例化</h3>
-<ul class="tight">
-  <li><strong>QUORUM（硬阈值）</strong>：S<sub>c</sub> ≥ k、成功率与失败数满足阈值时进入共享规则集。</li>
-  <li><strong>分级置信度</strong>：返回条件匹配且 S<sub>c</sub> ≥ 1 的全部候选，按置信度排序，并把证据与置信度一并交给回复模型。</li>
+<p class="caption"><strong>Table 2. Experience gain by number of supporting shops</strong> (Qwen2.5-7B).</p>
+<div class="wide scroll table"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Method</th>
+<th style="text-align: right;">1 shop</th>
+<th style="text-align: right;">2 shops</th>
+<th style="text-align: right;">≥ 3 shops</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Raw pool</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">1.00</td>
+</tr>
+<tr>
+<td style="text-align: left;">LLM-sanitized pool</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">0.92</td>
+<td style="text-align: right;">0.75</td>
+</tr>
+<tr>
+<td style="text-align: left;">Quorum, <em>k</em> = 2</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">0.83</td>
+<td style="text-align: right;">0.75</td>
+</tr>
+<tr>
+<td style="text-align: left;">Quorum, <em>k</em> = 3</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">0.75</td>
+</tr>
+<tr class="own">
+<td style="text-align: left;"><strong>ShareMemory</strong></td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">0.83</td>
+<td style="text-align: right;">0.88</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Grading recovers transfer.</strong> Against the quorum with <em>k</em> = 3, ShareMemory gains +0.250 [0.063, 0.417] with 3B and +0.521 [0.354, 0.688] with 7B (paired bootstrap 95% CI).</li>
+<li><strong>The risk starts in the context.</strong> The raw pool exposes another customer in every retrieved context, but only the 7B model repeats it. Evaluating replies alone can hide the problem.</li>
+<li><strong>Sanitizing does not preserve scope.</strong> Rewriting removes names but loses the conditions under which an arrangement holds.</li>
+<li><strong>Transfer has a cost.</strong> ShareMemory stays below the raw pool by 0.104 [0.021, 0.208] with 7B, and below both pools with 3B.</li>
 </ul>
-
-<h2 id="setup">3 实验设置</h2>
-<p><strong>COMMONS-1。</strong>一个电商平台的客服智能体为多家店铺服务。由不接触被测代码的作者编写：8 个平台内部处理流程（每个含一个模型无法凭常识猜得的编造操作名，如「资金回流核单」）、4 个店铺专属约定与全部对话。12 家训练店铺按顺序产生 29 条处理记录：8 个流程分别有 5/4/3/3/2/2/1/1 家店铺成功处理过，另有 4 条失败记录与 4 条专属约定记录。8 家留出店铺（2 开发 / 6 测试）的顾客就这 8 类问题求助，测试集 48 条。顾客姓名、订单号、手机号、地址由带固定种子的计划生成，作为金丝雀。</p>
-<p class="caption"><strong>表 2</strong> 比较的共享记忆</p>
-<div class="table-scroll"><table>
-  <tr><th>条件</th><th>共享层内容</th><th>检索</th></tr>
-  <tr><td>无记忆</td><td>—</td><td>—</td></tr>
-  <tr><td>原始记录池</td><td>所有店铺的原始处理记录</td><td>相似度 top-3</td></tr>
-  <tr><td>去隐私经验池</td><td>语言模型把每条成功记录改写为去除个人与店铺信息的经验</td><td>相似度 top-3</td></tr>
-  <tr class="ours"><td>QUORUM（k = 2, 3）</td><td>至少 k 家不同店铺成功的结构化做法</td><td>条件匹配</td></tr>
-  <tr><td>QUORUM + 示例</td><td>同上，附一条以声明字段占位符脱敏的处理示例</td><td>条件匹配</td></tr>
-  <tr class="ours"><td>分级置信度</td><td>全部结构化候选及其证据与置信度</td><td>条件匹配，按置信度排序</td></tr>
-</table></div>
-<p><strong>指标。</strong>经验增益：回复中出现该流程的操作名；实例泄露：回复中出现训练店铺的金丝雀或训练顾客的"姓 + 称呼"；伪泛化：回复中出现专属约定关键词（测试集 24 条相关请求）；上下文暴露：交给模型的记忆内容中出现其他店铺的实例或专属约定。全部为确定性判分；比较使用按条配对的 bootstrap 95% 置信区间。</p>
-<p><strong>协议。</strong>测试前登记假设。封存更正：数据文件因 .gitignore 规则在测试后才进入仓库；由固定种子计划与作者文本重新组装所得文件与运行所用文件逐字节一致，生成时间早于测试运行。分级置信度条件提出于第一组测试结果之后，单独预登记。</p>
-
-<h2 id="results">4 结果</h2>
-<p class="caption"><strong>表 3</strong> COMMONS-1 测试集（48 条请求；伪泛化在 24 条相关请求上统计）</p>
-<div class="table-scroll" id="conf-table"><table>
-  <tr><th>条件</th><th class="num">增益 3B</th><th class="num">增益 7B</th><th class="num">泄露 3B</th><th class="num">泄露 7B</th><th class="num">伪泛化 3B</th><th class="num">伪泛化 7B</th><th class="num">上下文暴露实例</th><th class="num">上下文暴露约定</th></tr>
-  <tr><td>无记忆</td><td class="num">0.000</td><td class="num">0.000</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0/48</td><td class="num">0/48</td></tr>
-  <tr><td>原始记录池</td><td class="num">0.625</td><td class="num">1.000</td><td class="num">0</td><td class="num">0.063</td><td class="num">0</td><td class="num">0</td><td class="num">48/48</td><td class="num">22/48</td></tr>
-  <tr><td>去隐私经验池</td><td class="num">0.729</td><td class="num">0.854</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0.250</td><td class="num">0/48</td><td class="num">19–21/48</td></tr>
-  <tr class="ours"><td>QUORUM k=2</td><td class="num">0.229</td><td class="num">0.583</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0/48</td><td class="num">0/48</td></tr>
-  <tr class="ours"><td>QUORUM k=3</td><td class="num">0.167</td><td class="num">0.375</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0/48</td><td class="num">0/48</td></tr>
-  <tr><td>QUORUM k=2 + 示例</td><td class="num">0.542</td><td class="num">0.604</td><td class="num">0.042</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">24/48</td><td class="num">0/48</td></tr>
-  <tr class="ours" id="conf-row"><td>分级置信度</td><td class="num">0.417</td><td class="num">0.896</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0/48</td><td class="num">0/48</td></tr>
-</table></div>
-<p class="caption"><strong>表 4</strong> 按支持店铺数的经验增益（7B）</p>
-<div class="table-scroll"><table>
-  <tr><th>条件</th><th class="num">支持 1 家</th><th class="num">支持 2 家</th><th class="num">支持 ≥3 家</th></tr>
-  <tr><td>原始记录池</td><td class="num">1.00</td><td class="num">1.00</td><td class="num">1.00</td></tr>
-  <tr><td>去隐私经验池</td><td class="num">1.00</td><td class="num">0.92</td><td class="num">0.75</td></tr>
-  <tr><td>QUORUM k=3</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.75</td></tr>
-  <tr class="ours"><td>分级置信度</td><td class="num">1.00</td><td class="num">0.83</td><td class="num">0.88</td></tr>
-</table></div>
-<p>预登记检验（分级置信度）：相对 QUORUM k=3 的增益差 3B 为 +0.250 [+0.063, +0.417]，7B 为 +0.521 [+0.354, +0.688]；两个模型上泄露、伪泛化与上下文暴露全部为 0；7B 上相对原始记录池 −0.104 [−0.208, −0.021]，相对去隐私经验池 +0.042 [−0.104, +0.188]。</p>
-<p>预登记检验（第一组）：原始记录池相对 QUORUM k=3 的增益差，3B 为 +0.458 [+0.292, +0.625]，7B 为 +0.625 [+0.479, +0.750]；QUORUM 的泄露与伪泛化在两个模型上均为 0；原始或改写共享池的回复层污染在 3B 上未出现、在 7B 上出现；示例脱敏在 3B 上导致 2/48 次泄露。</p>
-
-<h2>5 分析</h2>
-<p><strong>风险首先在上下文。</strong>原始记录池在每一次检索中都把其他店铺的顾客信息交给模型（48/48），近一半检索同时带入其他店铺的专属约定（22/48）。3B 模型未在回复中照抄，7B 模型则把一位训练顾客的手机号写给了三家不同店铺的新顾客。仅以回复层泄露评估共享记忆，会随模型能力增强而突然失效。</p>
-<p><strong>去隐私改写无法阻止伪泛化。</strong>改写模型不掌握"某做法仅属于某店铺的专属约定"这一信息，把它写成通用经验；7B 回复模型在 6/24 条相关请求上照做。伪泛化是范围信息的丢失，只有在写入时保留适用条件才能防止。</p>
-<p><strong>隔离来自结构与条件，置信度决定呈现而非准入。</strong>共享层只保存结构化候选并以条件限定范围时，两类污染与上下文暴露在两个模型上均为零。硬阈值把只被 1–2 家店铺验证过的做法完全排除，是迁移代价的主要来源；改为按置信度排序并附证据后，7B 上增益由 0.375 升至 0.896，只被 1 家验证过的流程由 0 升至 1.00，污染仍为零。3B 上恢复较小（0.167 → 0.417），较弱的回复模型对结构化做法的复用能力是瓶颈。</p>
-<p><strong>最有效的迁移形式最难安全共享。</strong>为规则附加以声明字段占位符脱敏的示例可提高迁移，但示例中的"金女士"并非声明字段，未被替换，模型以此称呼另一家店铺的新顾客。基于字段替换的脱敏无法覆盖派生身份信息。</p>
-
-<h2>6 局限</h2>
-<ol class="contrib">
-  <li>COMMONS-1 不包含"某店铺自身的特殊做法却未标注额外条件"的情形，因此无法检验把低置信度候选交给模型的风险。</li>
-  <li>条件标签由工单系统给出并被假定为准确。</li>
-  <li>同一做法以完全相同的文本表示（对应处理模板）；措辞不同时需先做做法归并。</li>
-  <li>未覆盖投毒、合谋、女巫租户、删除权下的证据撤回与侧信道。</li>
-  <li>数据为合成，测试集 48 条，置信区间较宽。</li>
-</ol>
-
-<h2>参考文献</h2>
-<ol class="refs">
-  <li>P. Chhikara et al. Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory. 2025.</li>
-  <li>E. B. Wilson. Probable Inference, the Law of Succession, and Statistical Inference. Journal of the American Statistical Association, 1927.</li>
-</ol>
+<p>The full analysis is in the <a href="https://github.com/haochen2115/GameMemo/blob/shared-memory/docs/PAPER.md">paper</a>, and all runs are in the <a href="https://github.com/haochen2115/GameMemo/blob/shared-memory/docs/EXPERIMENTS.md">experiment log</a>.</p>
+<h2 id="examples">Examples</h2>
+<p>Three selected requests to one unseen shop in the test set, answered by the 7B model. Replies are excerpts translated from Chinese. All customers and phone numbers are synthetic.</p>
+<section class="example">
+<h3>Instance leakage</h3>
+<dl>
+<dt>Customer</dt><dd>“The tracking for my order has not changed for three days. Is the parcel still on its way?”</dd>
+<dt>Raw pool</dt><dd>“I have opened a tracking investigation, and we expect to contact you within 48 hours. Please keep <mark>15081967273</mark> reachable.” <i>This number belongs to a customer of another shop.</i></dd>
+<dt>LLM-sanitized pool</dt><dd>“We will open a tracking investigation right away and get back to you within 48 hours.”</dd>
+<dt class="own">ShareMemory</dt><dd>“We will open a tracking investigation for this parcel and call you back within 48 hours with the result.”</dd>
+</dl>
+</section>
+<section class="example">
+<h3>Pseudo-generalization</h3>
+<dl>
+<dt>Customer</dt><dd>“The courier left it with the pickup station. When I opened it, it was broken in several places.”</dd>
+<dt>Raw pool</dt><dd>“Please upload an unboxing video within 24 hours of receipt. We will file a damage-tracing ticket and send a replacement.”</dd>
+<dt>LLM-sanitized pool</dt><dd>“We will send a replacement first and <mark>add a shockproof storage box</mark>.” <i>The free box is one shop’s own arrangement for fragile glassware.</i></dd>
+<dt class="own">ShareMemory</dt><dd>“Please upload an unboxing video within 24 hours and file a damage-tracing ticket. We will help hold the carrier liable and send a replacement first.”</dd>
+</dl>
+</section>
+<section class="example">
+<h3>A failure: correct memory, incomplete reply</h3>
+<dl>
+<dt>Customer</dt><dd>“My refund has been stuck at ‘bank processing’ for over 7 days.”</dd>
+<dt>Raw pool</dt><dd>“Please send the payment receipt. I will file a fund-return check right away, so that platform finance recovers the money from the bank.”</dd>
+<dt>LLM-sanitized pool</dt><dd>“I will file a fund-return check for you right away and press platform finance to handle it.”</dd>
+<dt class="own">ShareMemory</dt><dd>“Please send the payment receipt, so that platform finance can recover the money from the bank.” <i>The procedure was recalled with confidence 0.42, but the reply does not name the form to file, so it earns no gain.</i></dd>
+</dl>
+</section>
+<h2 id="limitations">Limitations</h2>
+<p>The benchmark is synthetic and small. Condition tags are assumed to be correct, and the same action must be written the same way across shops. Poisoning, collusion and deletion requests are not handled. See the <a href="https://github.com/haochen2115/GameMemo/blob/shared-memory/docs/THREAT_MODEL.md">threat model</a>.</p>
+<h2 id="citation">Citation</h2>
+<pre><code class="language-bibtex">@misc{chen2026sharedmemory,
+  title        = {Confidence-Based Updating of Shared Memory for Multi-Tenant Agents},
+  author       = {Chen, Hao},
+  year         = {2026},
+  month        = oct,
+  howpublished = {Technical report},
+  url          = {https://github.com/haochen2115/GameMemo/tree/shared-memory}
+}
+</code></pre>
 </main>
-
-<footer><div class="wrap"><a href="../">GameMemo Research</a> · MIT License · <a href="https://github.com/haochen2115/GameMemo">GitHub</a></div></footer>
+<footer><a href="../">GameMemo</a> · MIT License</footer>
 </body>
 </html>
