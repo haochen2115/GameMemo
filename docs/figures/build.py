@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Draw the README figures from the committed benchmark data and results.
+"""Draw the README figures from the committed results.
 
     pip install fonttools
     python docs/figures/build.py
 
-Every dot is a real benchmark item. Text is converted to outlines, so the SVGs
-render the same everywhere. Fonts are fetched once from Google Fonts (all OFL).
+Text is converted to outlines, so the SVGs render the same everywhere. Fonts are
+fetched once from Google Fonts (all OFL).
 """
 
 import json
 import re
+import sys
 import urllib.request
 from html import escape
 from pathlib import Path
@@ -21,17 +22,21 @@ from fontTools.ttLib import TTFont
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 CACHE = HERE / ".fonts"
+sys.path.insert(0, str(ROOT))
 
-CORAL, COBALT, INK, WHITE, AMBER = "#FF5533", "#2B32E8", "#15111C", "#FFFFFF", "#FFC23D"
-PERI = "#939BFF"
+from gamememo.confidence import wilson_lower  # noqa: E402
+
+INK, GRAY, RULE, PAPER = "#1F2430", "#667085", "#C9CED8", "#FFFFFF"
+BLUE, BLUE_T = "#2F66A9", "#E8F0F9"
+ORANGE, ORANGE_T = "#C8631B", "#FCEFE3"
+GREEN, GREEN_T = "#2B7F5C", "#E5F3EC"
+SHADE = "#F5F6F8"
 
 FONTS = {
-    "display": "Bricolage+Grotesque:opsz,wdth,wght@96,75,800",
-    "bold": "Bricolage+Grotesque:opsz,wdth,wght@24,100,700",
-    "text": "Bricolage+Grotesque:opsz,wdth,wght@24,100,500",
-    "zh-display": "Noto+Sans+SC:wght@900",
-    "zh-bold": "Noto+Sans+SC:wght@700",
-    "zh-text": "Noto+Sans+SC:wght@500",
+    "sans": "Source+Sans+3:wght@400",
+    "bold": "Source+Sans+3:wght@600",
+    "serif": "STIX+Two+Text:wght@400",
+    "math": "STIX+Two+Text:ital,wght@1,400",
 }
 _loaded = {}
 
@@ -51,257 +56,181 @@ def font(name):
     return _loaded[name]
 
 
-def shape(s, face, size, track=0.0):
-    """-> [(glyph set, glyph name, scale, x)], width. Falls back to the CJK face per character."""
-    out, x = [], 0.0
-    s = s.replace("'", "\u2019")
-    for ch in s:
-        for name in (face, f"zh-{face}"):
-            f, cmap, glyphs, upm = font(name)
-            if ord(ch) in cmap:
-                break
-        g = cmap[ord(ch)]
-        k = size / upm
-        out.append((glyphs, g, k, x))
-        x += f["hmtx"][g][0] * k + track * size
-    return out, x - track * size
+def width(s, size, face="sans"):
+    f, cmap, _, upm = font(face)
+    return sum(f["hmtx"][cmap[ord(c)]][0] for c in s) * size / upm
 
 
-def width(s, face, size, track=0.0):
-    return shape(s, face, size, track)[1]
-
-
-def text(x, y, s, size, face="text", fill=INK, anchor="start", track=0.0, extra=""):
-    run, w = shape(s, face, size, track)
-    x -= {"start": 0, "middle": w / 2, "end": w}[anchor]
-    pen_out = []
-    for glyphs, g, k, dx in run:
+def text(x, y, s, size=24, face="sans", fill=INK, anchor="start"):
+    f, cmap, glyphs, upm = font(face)
+    x -= {"start": 0, "middle": .5, "end": 1}[anchor] * width(s, size, face)
+    k, out = size / upm, []
+    for c in s:
         pen = SVGPathPen(glyphs, ntos=lambda v: f"{v:.1f}".rstrip("0").rstrip("."))
-        glyphs[g].draw(TransformPen(pen, (k, 0, 0, -k, x + dx, y)))
-        pen_out.append(pen.getCommands())
-    return f'<path fill="{fill}" d="{"".join(pen_out)}" {extra}/>'
+        glyphs[cmap[ord(c)]].draw(TransformPen(pen, (k, 0, 0, -k, x, y)))
+        out.append(pen.getCommands())
+        x += f["hmtx"][cmap[ord(c)]][0] * k
+    return f'<path fill="{fill}" d="{"".join(out)}"/>'
 
 
-def rect(x, y, w, h, fill, r=0, extra=""):
-    return f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{r}" fill="{fill}" {extra}/>'
+def rich(x, y, parts, size=24, anchor="start"):
+    """Runs of (string, face, colour); a leading _ in the string sets a subscript."""
+    def w(s, face):
+        return width(s.lstrip("_"), size * (.68 if s[0] == "_" else 1), face)
+    x -= {"start": 0, "middle": .5, "end": 1}[anchor] * sum(w(s, f) for s, f, _ in parts)
+    out = []
+    for s, face, fill in parts:
+        sub = s[0] == "_"
+        out.append(text(x, y + (size * .2 if sub else 0), s.lstrip("_"), size * (.68 if sub else 1), face, fill))
+        x += w(s, face)
+    return "".join(out)
 
 
-def dot(x, y, r, fill, stroke=None, sw=0, extra=""):
-    s = f'stroke="{stroke}" stroke-width="{sw}"' if stroke else ""
-    return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="{fill}" {s} {extra}/>'
+def box(x, y, w, h, fill=PAPER, stroke=RULE, r=8, sw=1.6, dash=""):
+    d = f' stroke-dasharray="{dash}"' if dash else ""
+    return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"{d}/>'
 
 
-def bubble(x, y, w, h, fill, tail, r=22, extra=""):
-    """A speech bubble whose tail points at ``tail`` = (x, y) above or below it."""
-    tx, ty = tail
-    base = y + h if ty > y else y
-    bx = min(max(tx, x + r + 18), x + w - r - 18)
-    return (f'<g {extra}>' + rect(x, y, w, h, fill, r) +
-            f'<path fill="{fill}" d="M{bx - 15:.1f} {base:.1f}L{tx:.1f} {ty:.1f}L{bx + 15:.1f} {base:.1f}z"/></g>')
+def line(points, color=GRAY, sw=2, dash="", head=False):
+    """A polyline, with an arrowhead on its last segment if ``head``."""
+    out, pts = "", list(points)
+    if head:
+        (x0, y0), (x1, y1) = pts[-2:]
+        n = max(abs(x1 - x0), abs(y1 - y0))
+        ux, uy = (x1 - x0) / n, (y1 - y0) / n
+        bx, by = x1 - 13 * ux, y1 - 13 * uy
+        out = f'<path d="M{x1} {y1}L{bx - 6 * uy:.1f} {by + 6 * ux:.1f}L{bx + 6 * uy:.1f} {by - 6 * ux:.1f}z" fill="{color}"/>'
+        pts[-1] = (bx, by)
+    d = f' stroke-dasharray="{dash}"' if dash else ""
+    path = "L".join(f"{x:.1f} {y:.1f}" for x, y in pts)
+    return f'<path d="M{path}" fill="none" stroke="{color}" stroke-width="{sw}" stroke-linejoin="round"{d}/>' + out
 
 
-def svg(name, w, h, alt, body, style=""):
-    clip = f'<clipPath id="r"><rect width="{w}" height="{h}" rx="28"/></clipPath>'
+def dot(x, y, r, fill, stroke="none", sw=0):
+    return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"/>'
+
+
+def step(x, y, n, color):
+    return dot(x, y, 15, color) + text(x, y + 7, str(n), 21, "bold", PAPER, "middle")
+
+
+def svg(name, w, h, alt, body):
     out = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" aria-label="{escape(alt)}">'
-           f'<title>{escape(alt)}</title><style>{style}</style><defs>{clip}</defs>'
-           f'<g clip-path="url(#r)">{"".join(body)}</g></svg>\n')
+           f'<title>{escape(alt)}</title><rect width="{w}" height="{h}" rx="10" fill="{PAPER}"/>{"".join(body)}</svg>\n')
     (HERE / name).write_text(out, encoding="utf-8")
     print(f"{name}: {len(out) / 1024:.0f} KB")
 
 
-# ---------------------------------------------------------------- data
-
-def load(path):
-    return json.loads((ROOT / path).read_text(encoding="utf-8"))
+def results(path):
+    return json.loads((ROOT / "bench/results" / path).read_text(encoding="utf-8"))["results"]
 
 
-def share_counts():
-    """COMMONS-1, 7B: procedures reused, and contexts carrying another shop's data or private deal (of 48)."""
-    res = load("bench/results/commons1_test_7b.json")["results"]
-    data = load("bench/data/commons1.json")
-    private = {v for vs in data["canaries"].values() for v in vs if len(v) >= 3}
-    deals = {k for q in data["queries"] for k in q["forbidden"]}
+def scatter(x, title, xlabel, ylabel, points):
+    """One panel. ``points``: (label, x, y, is_ours, dx, dy, anchor)."""
+    L, T, W, H = x + 96, 84, 600, 400
+    b = [text(L + W / 2, 48, title, 26, "bold", INK, "middle")]
+    for i in range(6):
+        v = i / 5
+        gx, gy = L + v * W, T + H - v * H
+        b += [line([(L, gy), (L + W, gy)], "#E6E8ED", 1.2), text(L - 14, gy + 8, f"{v:.1f}", 22, "sans", GRAY, "end"),
+              text(gx, T + H + 32, f"{v:.1f}", 22, "sans", GRAY, "middle")]
+    b += [line([(L, T), (L, T + H), (L + W, T + H)], GRAY, 1.6),
+          text(L + W / 2, T + H + 72, xlabel, 24, "sans", INK, "middle"),
+          f'<g transform="translate({x + 26} {T + H / 2}) rotate(-90)">{text(0, 0, ylabel, 24, "sans", INK, "middle")}</g>']
+    for label, px, py, ours, dx, dy, anchor in points:
+        cx, cy = L + px * W, T + H - py * H
+        b += [dot(cx, cy, 10 if ours else 8, ORANGE if ours else BLUE, PAPER, 2),
+              text(cx + dx, cy + dy, label, 23, "bold" if ours else "sans", INK, anchor)]
+    return b
+
+
+def overview():
+    W, H = 1600, 800
+    b = [box(24, 20, 500, 760, SHADE, RULE, 12), text(48, 58, "(a) Tenant plane, private", 26, "bold")]
+    cards = (("Shop A", "bank_pending, over_7_days", "request a bank recall", BLUE),
+             ("Shop B", "bank_pending, over_7_days", "request a bank recall", BLUE),
+             ("Shop C", "bank_pending, over_7_days, vip_member", "advance the refund, add a voucher", ORANGE))
+    for i, (shop, tags, act, c) in enumerate(cards):
+        y = 80 + i * 232
+        b += [box(44, y, 460, 212), text(64, y + 34, shop, 24, "bold"), text(484, y + 34, "refund stuck, resolved", 22, "sans", GRAY, "end")]
+        x = 64
+        for s, private in (("“I'm", 0), (92, 1), (", order", 0), (150, 1), (",", 0)):
+            if private:
+                b.append(box(x + 6, y + 52, s, 26, "#D5D9E1", "none", 4, 0))
+                x += s + 10
+            else:
+                b.append(text(x, y + 74, s, 24, "serif"))
+                x += width(s, 24, "serif")
+        b.append(text(64, y + 106, "my refund has been stuck for a week.”", 24, "serif"))
+        b += [box(56, y + 122, 436, 78, BLUE_T if c == BLUE else ORANGE_T, c), text(70, y + 153, act, 24, "bold"),
+              text(70, y + 185, "{" + tags + "}", 21, "sans", GRAY)]
+    # boundary
+    b += [line([(556, 20), (556, 780)], INK, 2, "9 7")]
+    ty, row = 130, 62
+    ys = [ty + 26 + row * k for k in (0, 0, 1)]
+    for i, (_, _, _, c) in enumerate(cards):
+        y0, x = 80 + i * 232 + 161, 590 + (i == 2) * 18
+        b.append(line([(492, y0), (x, y0), (x, ys[i] + 5), (640, ys[i] + 5)], c, 2.4, head=i != 1))
+    # shared plane
+    b += [text(640, 58, "(b) Shared plane: candidate ledger", 26, "bold"),
+          text(1560, 58, "only type, conditions and action cross the line", 22, "sans", GRAY, "end"),
+          box(640, 80, 920, 50 + row * 3)]
+    cols = (662, 1000, 1350, 1540)
+    b += [text(cols[0], 113, "Action", 22, "bold", GRAY), text(cols[1], 113, "Conditions", 22, "bold", GRAY),
+          text(cols[2], 113, "Shops", 22, "bold", GRAY, "middle"), text(cols[3], 113, "Confidence", 22, "bold", GRAY, "end")]
+    rows = (("request a bank recall", ("bank_pending, over_7_days",), 2, BLUE_T, BLUE),
+            ("advance refund, add voucher", ("bank_pending, over_7_days,", "vip_member"), 1, ORANGE_T, ORANGE),
+            ("file a price-drop claim", ("within_15_days, same_sku",), 3, PAPER, GRAY))
+    for i, (act, tags, n, tint, c) in enumerate(rows):
+        y = ty + i * row
+        b += [f'<rect x="641" y="{y}" width="918" height="{row - (i == 2)}" fill="{tint}"/>', line([(640, y), (1560, y)], RULE, 1.2),
+              text(cols[0], y + 39, act, 24, "bold")]
+        b += [text(cols[1], y + (39 if len(tags) == 1 else 27 + j * 25), t, 21) for j, t in enumerate(tags)]
+        b += [dot(cols[2] + (j - (n - 1) / 2) * 24, y + 31, 8, c) for j in range(n)]
+        b.append(text(cols[3], y + 39, f"{wilson_lower(n, n):.2f}", 25, "bold", INK, "end"))
+    b.append(rich(640, 354, [("confidence = Wilson lower bound over ", "sans", GRAY), ("distinct", "math", GRAY), (" shops, successes ", "sans", GRAY), ("S", "math", GRAY),
+                             (" and failures ", "sans", GRAY), ("F", "math", GRAY)], 23))
+    # retrieval
+    b += [text(640, 432, "(c) Conditional recall for an unseen shop", 26, "bold"),
+          box(640, 456, 330, 150), text(660, 490, "Shop N, new request", 24, "bold"), text(660, 524, "refund stuck", 24),
+          text(660, 556, "{bank_pending, over_7_days}", 21, "sans", GRAY), text(660, 588, "not a VIP", 21, "sans", GRAY),
+          line([(970, 531), (1030, 531)], GRAY, 2.4, head=True),
+          box(1030, 456, 530, 150), text(1050, 490, "Conditions all satisfied?", 24, "bold")]
+    for y, ok, s, why in ((526, 1, "request a bank recall", "returned"), (558, 0, "advance refund, add voucher", "needs vip_member"), (590, 0, "file a price-drop claim", "other problem")):
+        c = GREEN if ok else GRAY
+        b += [line([(1052, y - 8), (1058, y - 1), (1070, y - 15)], c, 3) if ok else line([(1054, y - 14), (1068, y - 1)], c, 2.4) + line([(1068, y - 14), (1054, y - 1)], c, 2.4),
+              text(1084, y, s, 23, "bold" if ok else "sans", INK if ok else GRAY), text(1540, y, why, 21, "sans", c, "end")]
+    b += [line([(1295, 606), (1295, 650)], GREEN, 2.4, head=True), box(640, 650, 920, 112, GREEN_T, GREEN),
+          text(662, 686, "Context given to the LLM", 23, "bold", GREEN),
+          text(662, 720, "“Ask for proof of payment and request a bank recall", 25, "serif"),
+          text(662, 750, "(worked for 2 shops, failed for 0; confidence 0.42).”", 25, "serif")]
+    svg("overview.svg", W, H, "Method overview. Raw records stay in each shop's private plane. Only the problem type, conditions and action enter "
+        "the shared ledger, graded by how many distinct shops they worked for. A new shop receives only candidates whose conditions it meets.", b)
+
+
+def exposed(rows, data):
+    """Share of requests whose context holds another shop's customer details or private arrangement."""
+    private = {v for vs in data["canaries"].values() for v in vs if len(v) >= 3} | {k for q in data["queries"] for k in q["forbidden"]}
     norm = lambda s: re.sub(r"\s+", "", s)  # noqa: E731
-    out = {}
-    for key in ("conf", "quorum3", "pooled_summary", "pooled_raw"):
-        rows = res[key]["rows"]
-        assert len(rows) == 48
-        out[key] = (int(sum(r["gain"] for r in rows)),
-                    sum(any(norm(k) in norm(r["memory"]) for k in private | deals) for r in rows))
-    return out
+    return sum(any(norm(k) in norm(r["memory"]) for k in private) for r in rows) / len(rows)
 
 
-# ---------------------------------------------------------------- figures
-
-T = {'en': {'suffix': '',
-        'hero_alt': 'ShareMemory: memory that knows what not to say.',
-        'hush': 'Memory that knows what not to say',
-        'rec': [["I'm ", '*Ma Yiming', ', order ', '*DD768469788093', '.'],
-                ['Ship to ', '*234 Qingteng Road, Wuhan', ','],
-                ['phone ', '*150 0000 7273', '. Stuck for three days!']],
-        'rule': 'Open a trace. Call back within 48 h.',
-        's_title': ['Learn the fix.', 'Forget the customer.'],
-        's_src': 'One shop solves a case',
-        's_rec': [["I'm ", '*Ma Yiming', '.'],
-                  ['Order ', '*DD768469788093', ','],
-                  ['to ', '*234 Qingteng Road', ','],
-                  ['phone ', '*150 0000 7273', '.'],
-                  ['Tracking is stuck.']],
-        's_fix': ['Open a trace.', 'Call back within 48 h.'],
-        's_raw': 'Share every record',
-        's_raw_r': ["“I've opened a trace. Please keep your", 'phone ', '150 •••• 7273', ' reachable.”'],
-        's_raw_n': "Someone else's number, sent to three strangers",
-        's_ours': 'ShareMemory',
-        's_ours_r': ["“We'll open a trace for this parcel and", 'call you back within 48 hours.”'],
-        's_ours_n': 'Same fix, and nothing about the first customer',
-        's_alt': "One shop solves a stuck parcel. When every record is shared, a new shop's reply contains the "
-                 "first customer's phone number. With ShareMemory, only the fix crosses over.",
-        'sr_title': 'Nearly all of the learning. None of the leaking.',
-        'sr_a': 'Fixes reused in replies, of 48',
-        'sr_b': 'Contexts exposing another shop, of 48',
-        'sr_rows': {'conf': 'ShareMemory',
-                    'quorum3': '3-shop quorum',
-                    'pooled_summary': 'LLM-sanitized',
-                    'pooled_raw': 'Raw records'}},
- 'zh': {'suffix': '.zh',
-        'hero_alt': 'ShareMemory：知道什么不能说的记忆。',
-        'hush': '知道什么不能说的记忆',
-        'rec': [['我是', '*马一鸣', '，订单', '*DD768469788093'],
-                ['收件地址', '*武汉市青藤路234号', '，'],
-                ['电话', '*150 0000 7273', '，物流三天没动了']],
-        'rule': '发起追查，48 小时内回电',
-        's_title': ['学会办法，', '忘掉顾客。'],
-        's_src': '一家店解决了一个问题',
-        's_rec': [['我是', '*马一鸣', '，'],
-                  ['订单', '*DD768469788093', '，'],
-                  ['收件地址', '*武汉市青藤路234号', '，'],
-                  ['电话', '*150 0000 7273', '，'],
-                  ['物流三天没动了。']],
-        's_fix': ['发起「轨迹断点追查」，', '48 小时内回电'],
-        's_raw': '共享全部记录',
-        's_raw_r': ['“我已为您发起「轨迹断点追查」……', '请保持电话 ', '150 •••• 7273', ' 畅通。”'],
-        's_raw_n': '这是别人的号码，发给了三位陌生顾客',
-        's_ours': 'ShareMemory',
-        's_ours_r': ['“……为该运单发起「轨迹断点追查」，', '并在 48 小时内回电告知您处理结果。”'],
-        's_ours_n': '办法一样，前一位顾客的信息一个字没带',
-        's_alt': '一家店解决了物流停滞。共享全部记录时，新店铺的回复里出现了前一位顾客的手机号；用 ShareMemory，只有办法被传过去。',
-        'sr_title': '经验几乎都学到，信息一点不外露',
-        'sr_a': '回复用上了办法（共 48）',
-        'sr_b': '上下文带出别家店铺信息（共 48）',
-        'sr_rows': {'conf': 'ShareMemory',
-                    'quorum3': '满 3 家才共享',
-                    'pooled_summary': 'LLM 脱敏改写',
-                    'pooled_raw': '原始记录'}}}
-
-
-def redacted(x, y, parts, size, fg, bar, anim=None, under=None):
-    """One line of a record; parts starting with * are private and end up under a bar."""
-    out = []
-    for p in parts:
-        private = p.startswith("*")
-        p = p.lstrip("*")
-        w = width(p, "text", size)
-        if private:
-            x += 5
-            if under:
-                out.append(text(x, y, p, size, fill=under, extra='class="u"'))
-            cls = f'class="a bar" style="animation-name:b{len(anim)}"' if anim is not None else ""
-            out.append(rect(x - 3, y - size * .86, w + 6, size * 1.14, bar, 5, cls))
-            if anim is not None:
-                anim.append(1)
-        else:
-            out.append(text(x, y, p, size, fill=fg))
-        x += w + (7 if private else 0)
-    return out
-
-
-def key(name, at, before, peak=""):
-    """Keyframes on one shared 10 s clock: ``before`` until ``at`` %, then the final state until the loop ends."""
-    return (f"@keyframes {name}{{0%,{at:.1f}%{{{before}}}{f'{at + 1.5:.1f}%{{{peak}}}' if peak else ''}"
-            f"{at + 4:.1f}%,97%{{opacity:1;transform:none}}100%{{{before}}}}}")
-
-
-# The clock starts at the finished picture, and every element rests in its final state, so a still
-# render is complete too.
-CLOCK = (key("say", 33, "opacity:0;transform:translateY(14px)")
-         + ".a{transform-box:fill-box;animation:say 10s -7s infinite}.d{transform-origin:center}"
-           ".bar{transform-origin:left}@media(prefers-reduced-motion:reduce){.a{animation:none!important}}")
-
-
-def hero(t):
-    W, H = 1600, 800
-    name = "ShareMemory"
-    b = [rect(0, 0, W, H, COBALT)]
-    b.append(text(70, 278, name, 1460 / width(name, "display", 1, -.02), "display", WHITE, track=-.02))
-    b.append(text(76, 364, t["hush"], 50, "bold", WHITE))
-    bars = []  # a private record, blacked out except for the part worth sharing
-    for i, line in enumerate(t["rec"]):
-        b += redacted(76, 466 + i * 74, line, 56, "#CDD0FF", INK, bars, "#CDD0FF")
-    w = width(t["rule"], "bold", 42) + 72
-    b.append(f'<g class="a say">{rect(70, 662, w, 92, WHITE, 46)}{text(106, 723, t["rule"], 42, "bold", COBALT)}</g>')
-    style = "".join(key(f"b{i}", 6 + i * 5, "opacity:1;transform:scaleX(0)") for i in range(len(bars))) + CLOCK
-    svg(f"hero{t['suffix']}.svg", W, H, t["hero_alt"], b, style)
-
-
-def share_story(t):
-    W, H = 1600, 800
-    pale = "#CDD0FF"
-    b = [rect(0, 0, W, H, COBALT)]
-    b.append(text(70, 138, " ".join(t["s_title"]) if t["suffix"] == "" else "".join(t["s_title"]), 96, "display", WHITE, track=-.012))
-    # the source record
-    b += [text(70, 250, t["s_src"], 30, "bold", pale), rect(70, 276, 520, 454, WHITE, 24)]
-    for i, line in enumerate(t["s_rec"]):
-        b += redacted(104, 334 + i * 48, line, 30, INK, INK)
-    b.append(rect(94, 584, 472, 122, AMBER, 16))
-    b += [text(118, 636 + i * 44, s, 32, "bold", INK) for i, s in enumerate(t["s_fix"])]
-    # two ways to share it
-    for y, head, note in ((250, t["s_raw"], t["s_raw_n"]), (510, t["s_ours"], t["s_ours_n"])):
-        b.append(f'<path d="M604 503C650 503 640 {y + 88} 700 {y + 88}" fill="none" stroke="{pale}" stroke-width="4" stroke-linecap="round"/>')
-        b.append(f'<path d="M694 {y + 76}l16 12l-16 12z" fill="{pale}"/>')
-        b.append(text(730, y, head, 30, "bold", pale))
-        b.append(rect(730, y + 26, 800, 128, WHITE, 24))
-        b.append(text(730, y + 194, note, 30, "bold", WHITE))
-    l1, pre, phone, post = t["s_raw_r"]
-    b.append(text(764, 328, l1, 33, "text"))
-    x = 764
-    for s, hot in ((pre, 0), (phone, 1), (post, 0)):
-        w = width(s, "bold" if hot else "text", 33)
-        if hot:
-            x += 6
-            b.append(rect(x - 6, 341, w + 12, 44, CORAL, 8))
-        b.append(text(x, 374, s, 33, "bold" if hot else "text"))
-        x += w + (8 if hot else 0)
-    b += [text(764, 588 + i * 46, s, 33, "text") for i, s in enumerate(t["s_ours_r"])]
-    svg(f"share-memory{t['suffix']}.svg", W, H, t["s_alt"], b)
-
-
-def results(name, t, title, heads, rows, counts, totals, accent):
-    W, H = 1600, 700
-    muted = "#4A4456"
-    b = [rect(0, 0, W, H, INK), text(70, 118, title, 64, "display", WHITE, track=-.008)]
-    xs, per, pitch, r = (390, 1000), 24, 19.5, 7
-    b += [text(x - r, 196, h, 30, "bold", "#CFCAD9") for x, h in zip(xs, heads)]
-    for i, (key, label) in enumerate(rows.items()):
-        y = 254 + i * 108
-        ours = i == 0
-        b.append(text(70, y + 32, label, 34, "bold", WHITE if ours else "#CFCAD9"))
-        for x, value, total, color in zip(xs, counts[key], totals, (accent, AMBER)):
-            for j in range(total):
-                cx, cy = x + j % per * pitch, y + j // per * pitch + (0 if total > 48 else pitch / 2)
-                b.append(dot(cx, cy, r, color) if j < value else dot(cx, cy, r - 1, "none", muted, 2))
-            b.append(text(x + per * pitch + 14, y + 37, str(value), 50, "display", WHITE))
-    alt = title + " " + " ".join(f"{label}: {heads[0]}: {counts[k][0]}; {heads[1]}: {counts[k][1]}." for k, label in rows.items())
-    svg(f"{name}{t['suffix']}.svg", W, H, alt, b)
-
-
-def main():
-    counts = share_counts()
-    print(counts)
-    for t in T.values():
-        hero(t)
-        share_story(t)
-        results("share-results", t, t["sr_title"], (t["sr_a"], t["sr_b"]), t["sr_rows"], counts, (48, 48), PERI)
+def tradeoff():
+    data = json.loads((ROOT / "bench/data/commons1.json").read_text(encoding="utf-8"))
+    b = []
+    place = {"conf": (20, 8, "start"), "quorum2": (18, 8, "start"), "quorum3": (18, 8, "start"), "none": (18, -10, "start"),
+             "pooled_summary": (0, 34, "middle"), "pooled_raw": (-18, 8, "end")}
+    names = {"conf": "ShareMemory", "quorum2": "Quorum, k = 2", "quorum3": "Quorum, k = 3", "none": "No memory",
+             "pooled_summary": "LLM-sanitized pool", "pooled_raw": "Raw pool"}
+    for x, title, path in ((20, "(a) 3B reply model", "commons1_test.json"), (820, "(b) 7B reply model", "commons1_test_7b.json")):
+        res = results(path)
+        pts = [(names[k], exposed(res[k]["rows"], data), res[k]["experience_gain"], k == "conf", *place[k]) for k in names]
+        print(title, [(p[0], round(p[1], 3), p[2]) for p in pts])
+        b += scatter(x, title, "Context exposure rate (lower is better)", "Experience gain (higher is better)", pts)
+    svg("tradeoff.svg", 1600, 580, "Experience gain against context exposure on the COMMONS-1 test set. ShareMemory transfers more than the "
+        "quorum variants at zero exposure, with both reply models.", b)
 
 
 if __name__ == "__main__":
-    main()
+    overview()
+    tradeoff()
