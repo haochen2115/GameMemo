@@ -67,3 +67,4 @@ build/
 bench/results/candidate.json
 bench/.cache/
 bench/.mem0*/
+docs/figures/.fonts/
