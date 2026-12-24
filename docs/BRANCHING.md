@@ -6,31 +6,22 @@
 
 ## 分支结构
 
-本仓库按**研究创新点**分成两个正式分支，其余都是历史实验分支。
+本仓库按**研究创新点**分成两个正式分支，各自对应一篇独立的工作，互不合并。仓库里长期只保留下面三个分支。
 
 | 分支 | 内容 | 状态 |
 |---|---|---|
 | `main` | **GameMemory**：面向游戏陪伴的事件触发记忆（对局账本 + 原话日志 + 意图索引），以及它所依赖的原话记忆（P7 / P8）。论文 `docs/PAPER.md`，主页 https://haochen2115.github.io/GameMemo/game-memory/ | 正式版，默认分支 |
 | `shared-memory` | **Shared Memory Is Harder**：多租户客服智能体的共享记忆（QUORUM 机制、COMMONS 基准、威胁模型）。主页 https://haochen2115.github.io/GameMemo/shared-memory/ | 正式版（研究预览：机制和基准规范已可执行，模型实验待做） |
 | `gh-pages` | 项目主页的发布内容，由 `main` 上的 `site/` 生成 | 自动 |
-| `archive/v0-keyword-baseline` | v0 的冻结快照 | 只读 |
-| `exp/personal-memory-v2-foundation` | v2 检索与写入重构（原 `research/personal-memory-foundation`） | 历史，已合入 |
-| `exp/personal-memory-p1-write-path` | 写入链路 + P1 | 历史，已合入 |
-| `exp/personal-memory-p2-consolidation` | P2：按属性回忆、偏好门槛、接地检查 | 历史，已合入 |
-| `exp/personal-memory-p3-facts` | P3：概念标签、情景兜底 | 历史，已合入 |
-| `exp/personal-memory-p4-extraction` | P4：无损更新、按概念找回 | 历史，已合入 |
-| `exp/personal-memory-p5-subjects` | P5 / P5b：按主语回忆 | 历史，P5b 已合入 |
-| `exp/personal-memory-p6-promises` | P6 / P6b：承诺、轨迹 | 历史，P6b 已合入 |
-| `exp/raw-memory-and-game-memory` | 回答层评测、原话记忆 P7–P10、LoCoMo + Mem0、GameMemory（E11–E21）的开发记录 | 历史，已合入 `main` |
-| `exp/shared-memory-preview` | 共享记忆最初的研究预览（原 `research/shared-memory-quorum`） | 历史，已并入 `shared-memory` |
+
+早期的 `archive/v0-keyword-baseline`、`exp/*` 和 `research/*` 分支合入后已在 2026-12-24 删除，提交都保留在正式分支的历史里。`BENCHMARK.md`、`EXPERIMENTS.md` 和 `ROADMAP.md` 中出现的这些分支名只作历史记录；v0 快照对应提交 `3a866ba`。
 
 ## 新分支命名
 
 | 前缀 | 用途 | 生命周期 |
 |---|---|---|
 | `main` / `shared-memory` | 两个研究方向的正式版 | 永久 |
-| `exp/<想法>` | 实验和开发分支 | 合入正式分支后保留作记录，或删除 |
-| `archive/<内容>` | 冻结的历史快照 | 永久 |
+| `exp/<想法>` | 实验和开发分支 | 合入正式分支后删除 |
 
 分支名要说清楚"这是什么"，不用工具生成的随机名。
 
